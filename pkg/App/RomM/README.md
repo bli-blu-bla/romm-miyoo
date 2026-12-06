@@ -120,6 +120,17 @@ from RomM and is unpacked into a folder with the game's name.
 The game list of the console is refreshed after a download, and the cover is
 saved as its box art in `Roms/<folder>/Imgs` (Settings > Save covers to Imgs).
 
+## Updating the app
+
+Settings > **Update app** (the version is shown next to it) asks GitHub for
+the latest release. When there is a newer one, it says which and asks
+first; then it downloads it, checks it and puts the new files in place. The
+app starts again by itself. `romm.cfg`, `platforms.cfg`, the cache and the
+saves stay. Needs WiFi; nothing is checked unless you choose it.
+
+If it fails, the app is left as it was. You can always install a release by
+hand: unzip its `RomM.zip` onto the SD card.
+
 ## Files
 
 - `romm.cfg`: settings (server, token or login, `insecure=1` for a
@@ -133,4 +144,5 @@ saved as its box art in `Roms/<folder>/Imgs` (Settings > Save covers to Imgs).
   the platforms and whether games can be sent to devices (a day each), and
   that this device's abilities were declared. Settings > Clear cache empties
   it; a changed setting asks RomM again.
+- `update.zip`, `update.new/`: an update while it is installed (removed after)
 - `log.txt`: messages of the last run

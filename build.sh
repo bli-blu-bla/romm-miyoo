@@ -98,7 +98,7 @@ run 4 package make package BUILD="$BUILD"
 # --- 5. the result ---------------------------------------------------------
 step "Checking the result"
 for f in "$BUILD/romm" dist/RomM/App/RomM/romm dist/RomM/App/RomM/launch.sh \
-         dist/RomM/App/RomM/config.json dist/RomM/App/RomM/cacert.pem dist/RomM.zip; do
+         dist/RomM/App/RomM/config.json dist/RomM/App/RomM/cacert.pem dist/RomM.zip dist/RomM.zip.md5; do
   [ -s "$f" ] || fail 5 "$f is missing or empty"
 done
 if command -v file >/dev/null 2>&1; then
@@ -107,7 +107,9 @@ if command -v file >/dev/null 2>&1; then
 fi
 unzip -tq dist/RomM.zip >/dev/null || fail 5 "dist/RomM.zip is damaged"
 unzip -l dist/RomM.zip | grep -q 'App/RomM/romm$' || fail 5 "dist/RomM.zip lacks App/RomM/romm"
+(cd dist && md5sum -c --quiet RomM.zip.md5) || fail 5 "dist/RomM.zip.md5 does not match"
+version=$(make -s version)
 
 size=$(du -h dist/RomM.zip | cut -f1)
 echo
-echo "${GREEN}${BOLD}Done.${OFF} dist/RomM.zip ($size): unzip it onto the SD card, or copy dist/RomM/App and dist/RomM/Icons there."
+echo "${GREEN}${BOLD}Done.${OFF} RomM $version, dist/RomM.zip ($size): unzip it onto the SD card, or copy dist/RomM/App and dist/RomM/Icons there."

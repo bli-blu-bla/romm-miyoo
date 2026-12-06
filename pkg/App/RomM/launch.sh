@@ -8,3 +8,5 @@ export LD_LIBRARY_PATH="/mnt/SDCARD/.tmp_update/lib:$LD_LIBRARY_PATH"
 export ROMM_HOME="$progdir"
 echo "===== RomM $(date)" > log.txt
 ./romm >> log.txt 2>&1
+# 3: the app updated itself; the new launch.sh starts the new version
+[ $? -eq 3 ] && exec sh "$progdir/launch.sh"

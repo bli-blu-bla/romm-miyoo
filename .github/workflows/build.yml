@@ -1,0 +1,91 @@
+# Builds and tests the app on every push and pull request; a tag v*
+# (v1.2.0, or v1.2.0-rc1 for a pre-release) publishes a GitHub release
+# with RomM.zip and RomM.zip.md5, which the app's "Update app" installs.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the tags, for the version (git describe)
+
+      - name: Onion files cache
+        uses: actions/cache@v4
+        with:
+          path: .onion
+          key: onion-${{ hashFiles('Makefile') }}
+
+      - name: Version
+        id: version
+        run: |
+          v=$(make -s version | cut -d' ' -f1)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Version: $v"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "v$v" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::version $v does not match the tag $GITHUB_REF_NAME"
+            exit 1
+          fi
+
+      - name: Build and test
+        run: ./build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RomM-${{ steps.version.outputs.version }}
+          path: |
+            dist/RomM.zip
+            dist/RomM.zip.md5
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: test-results
+          path: build/tests
+          if-no-files-found: ignore
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: RomM-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd dist
+          md5sum -c RomM.zip.md5
+          pre=
+          case "$TAG" in *-*) pre=--prerelease ;; esac
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" RomM.zip RomM.zip.md5 --clobber -R "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" RomM.zip RomM.zip.md5 -R "$GITHUB_REPOSITORY" \
+              --title "RomM ${TAG#v}" --generate-notes $pre
+          fi

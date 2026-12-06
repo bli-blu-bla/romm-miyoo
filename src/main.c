@@ -29,6 +29,7 @@
 #include "platmap.h"
 #include "romm.h"
 #include "saves.h"
+#include "update.h"
 
 #define PAGE 60
 #define ROW_H 40
@@ -41,6 +42,7 @@
 typedef enum { SCR_PLATFORMS, SCR_ROMS, SCR_DETAIL, SCR_LOCAL } Screen;
 
 static bool quit = false;
+static bool restart = false; // after an update: launch.sh starts the app again
 
 static Platform *plats = NULL;
 static int plat_n = 0, plat_sel = 0, plat_scroll = 0;
@@ -1846,7 +1848,7 @@ static void sync_saves(bool automatic)
     message(r->failed ? "Saves partly synced" : "Saves synced", text, r->failed ? C_YELLOW : C_GREEN);
 }
 
-enum { SET_URL, SET_PAIR, SET_USER, SET_PASS, SET_TLS, SET_COVERS, SET_SYNC, SET_TEST, SET_CACHE, SET_LOGOUT, SET_COUNT };
+enum { SET_URL, SET_PAIR, SET_USER, SET_PASS, SET_TLS, SET_COVERS, SET_SYNC, SET_TEST, SET_CACHE, SET_LOGOUT, SET_UPDATE, SET_COUNT };
 
 static void settings_value(int i, char *out, size_t size)
 {
@@ -1873,13 +1875,16 @@ static void settings_value(int i, char *out, size_t size)
     case SET_SYNC:
         snprintf(out, size, "%s", g_cfg.sync_saves == SYNC_START ? "At start" : g_cfg.sync_saves == SYNC_MANUAL ? "Manual" : "Off");
         break;
+    case SET_UPDATE:
+        snprintf(out, size, "v%s", ROMM_VERSION);
+        break;
     }
 }
 
 static const char *settings_label[SET_COUNT] = {
     "Server address", "Pair this device", "Username", "Password",
     "Allow self-signed certificate", "Save covers to Imgs", "Sync saves", "Test connection",
-    "Clear cache", "Log out"};
+    "Clear cache", "Log out", "Update app"};
 
 static const char *settings_help[SET_COUNT] = {
     "The address of your RomM, as in the browser: http://192.168.1.10:8080 or https://romm.example.com",
@@ -1891,7 +1896,8 @@ static const char *settings_help[SET_COUNT] = {
     "Saves kept the same as in RomM. At start: each time the app opens, and by hand. Manual: only with \"Sync saves\" in the list. Off: left alone.",
     "Checks the address and the login.",
     "Deletes the covers and RomM's answers kept on the SD card (platforms and the like, kept a day). Loaded again when needed.",
-    "Forgets the pairing, the user name and the password here. The device stays listed in RomM until removed there."};
+    "Forgets the pairing, the user name and the password here. The device stays listed in RomM until removed there.",
+    "Looks for a newer version of this app on GitHub and installs it. The settings, games and saves stay."};
 
 static int set_sel = 0;
 
@@ -1899,7 +1905,7 @@ static void draw_settings(bool first_run)
 {
     gfx_fill(0, 0, SCR_W, SCR_H, C_BG);
     gfx_header(first_run ? "Welcome to RomM" : "Settings", "v" ROMM_VERSION);
-    int rows = SET_COUNT, row_h = 36, y0 = BODY_Y + 6;
+    int rows = SET_COUNT, row_h = 29, y0 = BODY_Y + 6;
     for (int i = 0; i < rows; i++) {
         int y = y0 + i * row_h;
         bool sel = i == set_sel;
@@ -1907,9 +1913,9 @@ static void draw_settings(bool first_run)
             gfx_round(LIST_X, y + 2, SCR_W - 24, row_h - 4, 8, C_ACCENT_DIM);
         char v[CFG_STR];
         settings_value(i, v, sizeof(v));
-        int vw = gfx_text(g_font.small, v, SCR_W - 28, y + 9,
+        int vw = gfx_text(g_font.small, v, SCR_W - 28, y + 7,
                           i == SET_PAIR && g_cfg.device_id[0] ? C_GREEN : C_DIM, 230, ALIGN_RIGHT);
-        gfx_text(g_font.body, settings_label[i], LIST_X + 16, y + 6, sel ? C_TEXT : C_DIM, SCR_W - 70 - vw, ALIGN_LEFT);
+        gfx_text(g_font.body, settings_label[i], LIST_X + 16, y + 3, sel ? C_TEXT : C_DIM, SCR_W - 70 - vw, ALIGN_LEFT);
     }
     int hy = y0 + rows * row_h + 6;
     gfx_fill(LIST_X, hy, SCR_W - 24, 1, C_LINE);
@@ -1917,6 +1923,57 @@ static void draw_settings(bool first_run)
     const char *hints[] = {"A", "Select", "B", first_run ? "Exit" : "Back"};
     gfx_footer(hints, 2);
     gfx_flip();
+}
+
+// Settings, "Update app": the latest release on GitHub, installed when newer
+static void update_app(void)
+{
+    loading("Looking for updates...");
+    UpdateInfo u;
+    char err[256] = "", text[400];
+    if (!update_check(&u, err, sizeof(err))) {
+        snprintf(text, sizeof(text), "%s\n\nIs WiFi on?", err[0] ? err : "No answer from GitHub.");
+        message("Update", text, C_RED);
+        return;
+    }
+    if (!u.newer) {
+        snprintf(text, sizeof(text), "Version %s is the latest.", ROMM_VERSION);
+        message("Up to date", text, C_GREEN);
+        return;
+    }
+    char sz[32];
+    fmt_size(u.size, sz, sizeof(sz));
+    snprintf(text, sizeof(text), "Version %s is out (this is %s). Download it (%s) and install it now?",
+             u.version, ROMM_VERSION, sz);
+    if (!confirm("Update available", text, "Update"))
+        return;
+
+    Rom shown = {0};
+    snprintf(shown.name, sizeof(shown.name), "RomM %s", u.version);
+    shown.size = u.size;
+    Progress pr = {.rom = &shown, .started = SDL_GetTicks(), .last_t = SDL_GetTicks(), .title = "Downloading the update"};
+    pr.under = SDL_ConvertSurface(g_screen, g_screen->format, SDL_SWSURFACE);
+    bool ok = update_download(&u, progress_cb, &pr, err, sizeof(err));
+    if (pr.under) {
+        SDL_BlitSurface(pr.under, NULL, g_screen, NULL);
+        SDL_FreeSurface(pr.under);
+    }
+    if (ok) {
+        loading("Installing...");
+        ok = update_install(err, sizeof(err));
+    }
+    if (!ok) {
+        if (strcmp(err, "Cancelled") != 0) {
+            snprintf(text, sizeof(text), "%s\n\nThe app is unchanged.", err[0] ? err : "Download failed.");
+            message("Update failed", text, C_RED);
+        }
+        return;
+    }
+    printf("update: installed %s over %s\n", u.version, ROMM_VERSION);
+    fflush(stdout);
+    snprintf(text, sizeof(text), "Version %s is installed. The app starts again.", u.version);
+    message("Updated", text, C_GREEN);
+    restart = quit = true;
 }
 
 static void test_connection(void)
@@ -2475,6 +2532,9 @@ static bool settings_action(void)
         message("Done", "The covers and the answers kept from RomM are deleted. The platforms are loaded again.", C_GREEN);
         return true;
         break;
+    case SET_UPDATE:
+        update_app();
+        break;
     case SET_LOGOUT:
         if (confirm("Log out", "Forget the pairing and the login on this device?", "Log out")) {
             g_cfg.token[0] = g_cfg.user[0] = g_cfg.pass[0] = '\0';
@@ -2707,5 +2767,5 @@ int main(void)
     plat_free();
     gfx_quit();
     net_quit();
-    return 0;
+    return restart ? 3 : 0; // 3: launch.sh starts the new version
 }

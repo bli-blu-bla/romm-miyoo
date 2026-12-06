@@ -2,7 +2,7 @@
 # Builds the app for the host and checks the main flows against the mock.
 set -u
 cd /tmp
-gcc -O1 -g -std=gnu11 -Wall -Wno-format-truncation -DPLATFORM_LINUX \
+gcc -O1 -g -std=gnu11 -Wall -Wno-format-truncation -DPLATFORM_LINUX -DROMM_VERSION='"1.0.0"' \
   -I/ws/src -I/ws/.onion/include -I/ws/.onion/third-party/redamp/third_party \
   /ws/src/*.c /ws/.onion/include/cjson/cJSON.c -o /tmp/romm-host \
   -lSDL -lSDL_ttf -lcurl -lpthread -lm || exit 1
@@ -92,6 +92,18 @@ check upload "name outside Latin-1 in the body, not the header" "grep -q 'name=P
 check upload "folder game not uploaded" "! grep -q 'UPLOAD-START.*Multi' $L"
 check upload "platform scanned afterwards" "grep -q 'SCAN {\"type\": \"quick\", \"platforms\": \[1\]}' $L"
 check upload "pairing asks for upload and scan rights" "grep -q 'roms.write.*tasks.run' $O/device/server.log"
+
+# Update of the app from GitHub: START, up to "Update app" (the last row), A, A to install
+G=http://127.0.0.1:8080/gh
+ROMM_UPDATE_URL=$G/new/releases/latest $RUN update "SUAAAw" token
+check update "newer release found, files installed" "grep -q new-version '$O/update/home/romm' && grep -q 'new launcher' '$O/update/home/launch.sh'"
+check update "program executable, download cleaned up" "test -x '$O/update/home/romm' && ! test -e '$O/update/home/update.zip' && ! test -e '$O/update/home/update.new'"
+check update "exits with 3 for launch.sh to start it again" "grep -q 'update: installed 1.1.0 over 1.0.0' $O/update/app.log && grep -q 'app exit 3' $O/update/app.log"
+check update "settings kept, no RomM login sent to GitHub" "grep -q token=tok-123 $O/update/home/romm.cfg && grep -q 'GITHUB.*ua=RedOnion-RomM/1.0.0 auth=None' $O/update/server.log && ! grep -q 'GITHUB.*auth=Bearer' $O/update/server.log"
+ROMM_UPDATE_URL=$G/same/releases/latest $RUN uptodate "SUAAM" token
+check uptodate "same version: nothing downloaded" "! grep -q 'GITHUB.*RomM.zip' $O/uptodate/server.log && ! test -e '$O/uptodate/home/romm' && ! grep -q 'app exit' $O/uptodate/app.log"
+ROMM_UPDATE_URL=$G/bad/releases/latest $RUN badupdate "SUAAAM" token
+check badupdate "damaged download (MD5) not installed" "grep -q 'GITHUB /gh/bad/download/RomM.zip.md5' $O/badupdate/server.log && ! test -e '$O/badupdate/home/romm' && ! test -e '$O/badupdate/home/update.zip' && ! grep -q 'app exit' $O/badupdate/app.log"
 
 echo "$FAILS failed"
 [ $FAILS -eq 0 ]

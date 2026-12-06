@@ -8,8 +8,9 @@
 #include <unistd.h>
 
 #include "cfg.h"
+#include "version.h"
 
-#define USER_AGENT "RedOnion-RomM/0.1"
+#define USER_AGENT "RedOnion-RomM/" ROMM_VERSION
 #define MAX_JSON (16 * 1024 * 1024)
 
 void net_init(void) { curl_global_init(CURL_GLOBAL_DEFAULT); }
@@ -99,8 +100,9 @@ static CURL *easy(const char *path, struct curl_slist **headers, char *url, size
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
     }
 
-    *headers = curl_slist_append(*headers, "Accept: application/json");
     if (own) {
+        // only to RomM: a file on GitHub and the like answers JSON otherwise
+        *headers = curl_slist_append(*headers, "Accept: application/json");
         if (g_cfg.token[0]) {
             char h[CFG_STR + 32];
             snprintf(h, sizeof(h), "Authorization: Bearer %s", g_cfg.token);

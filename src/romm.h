@@ -5,7 +5,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define ROMM_VERSION "0.1.0"
+#include "version.h"
 
 // Buttons (Onion's SDL keys, src/common/system/keymap_sw.h)
 #define BTN_A SDLK_SPACE

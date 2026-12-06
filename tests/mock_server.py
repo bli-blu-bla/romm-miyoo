@@ -48,6 +48,21 @@ if os.environ.get("MOCK_SAVES") == "1":
         SAVES[sid] = dict(id=sid, rom_id=rid, slot="autosave", emulator=emu, data=data, content_hash=hashlib.md5(data).hexdigest(),
                           file_name="save [2026-12-01].srm", updated_at="2026-12-01T10:00:00Z")
 SESSION = [0]
+
+# GitHub releases for the app's update: /gh/<case>/releases/latest
+def update_zip():
+    b = io.BytesIO(); z = zipfile.ZipFile(b, "w")
+    z.writestr("App/RomM/romm", "#!/bin/sh\necho new-version\n")
+    z.writestr("App/RomM/launch.sh", "#!/bin/sh\n# new launcher\n")
+    z.writestr("App/RomM/config.json", "{}")
+    z.writestr("Icons/Default/app/romm.png", png(8, 8, 1))
+    z.close(); return b.getvalue()
+def release(case):
+    tag = {"new": "v1.1.0", "same": "v1.0.0", "bad": "v1.1.0"}[case]
+    base = "http://127.0.0.1:8080/gh/%s/download/" % case
+    return dict(tag_name=tag, assets=[
+        dict(name="RomM.zip", size=len(update_zip()), browser_download_url=base + "RomM.zip"),
+        dict(name="RomM.zip.md5", size=45, browser_download_url=base + "RomM.zip.md5")])
 UPLOADS = {}  # upload id -> platform, name, size, chunks, parts
 
 def negotiate(body):
@@ -174,6 +189,14 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path); q = parse_qs(u.query)
         if u.path == "/api/heartbeat": return self.send(200, dict(SYSTEM=dict(VERSION="5.4.1"), DEVICE_INSTALL=dict(ENABLED=True, EXCLUDED_PLATFORM_SLUGS=[])))
+        if u.path.startswith("/gh/"):
+            case = u.path.split("/")[2]
+            sys.stderr.write("mock: GITHUB %s ua=%s auth=%s\n" % (u.path, self.headers.get("User-Agent"), self.headers.get("Authorization")))
+            if u.path.endswith("/releases/latest"): return self.send(200, release(case))
+            if u.path.endswith("/RomM.zip"): return self.send(200, update_zip(), "application/zip")
+            if u.path.endswith("/RomM.zip.md5"):
+                h = hashlib.md5(update_zip() + (b"x" if case == "bad" else b"")).hexdigest()
+                return self.send(200, (h + "  RomM.zip\n").encode(), "text/plain")
         if u.path.startswith("/assets/romm/resources/roms/"):
             rid = int(u.path.split("/")[5])
             if rid == 3: return self.send(404, b"", "text/plain")
