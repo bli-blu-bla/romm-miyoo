@@ -58,7 +58,10 @@ an empty folder for most consoles) or shows them (the default, to download
 from them or upload to them). Platforms with games on the Miyoo are always
 listed.
 Each platform has the console icon of Onion's menu next to it (the icon
-pack chosen in Onion, from `Emu/<console>/config.json`).
+pack chosen in Onion, from `Emu/<console>/config.json`; for a console not
+active in Onion, from its Package Manager's copy). The side panel notes a
+console that is not active: Onion lists its games once it is turned on in
+the Package Manager.
 
 ## Saves
 

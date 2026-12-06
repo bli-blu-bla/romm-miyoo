@@ -1655,6 +1655,10 @@ static void draw_platforms(void)
         else
             gfx_wrap(g_font.body, "No folder yet: chosen at the first download", x + 16, ty + 20,
                      SIDE_W - 32, 22, 0, 3, C_YELLOW);
+        // Onion lists the console only once it is active
+        if (icons_active(p->folder) == 0)
+            gfx_wrap(g_font.small, "Not active in Onion: turn it on in the Package Manager.",
+                     x + 16, ty + 54, SIDE_W - 32, 19, 0, 3, C_YELLOW);
         if (p->folder[0]) {
             int hy = y + BODY_H - 24 - 76;
             gfx_fill(x + 16, hy, SIDE_W - 32, 1, C_LINE);

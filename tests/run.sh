@@ -53,6 +53,10 @@ case "$SETUP" in
          # its console icon, as Onion's menu has it
          mkdir -p "$OUT/Emu/N64" "$OUT/Icons/Default" && convert -size 120x130 xc:none -fill '#ff8800' -draw 'circle 60,65 60,10' "$OUT/Icons/Default/n64.png"
          printf '{"label":"N64","icon":"../../Icons/Default/n64.png","rompath":"../../Roms/N64"}' > "$OUT/Emu/N64/config.json"
+         # a console not active in Onion: its config only in the Package Manager
+         P="$OUT/App/PackageManager/data/Emu/Sony - PlayStation (PCSX ReARMed)/Emu/PS"
+         mkdir -p "$P" && convert -size 120x130 xc:none -fill '#3388ff' -draw 'rectangle 20,20 100,110' "$OUT/Icons/Default/ps.png"
+         printf '{"label":"PS1","icon":"../../Icons/Default/ps.png","rompath":"../../Roms/PS"}' > "$P/config.json"
          printf 'url=%s\ntoken=tok-123\nroms_root=%s\n' $U "$OUT/Roms" ;;
   hide)  # platforms without games on the Miyoo left out
          echo rom > "$OUT/Roms/GBA/Fusion (USA).gba"
