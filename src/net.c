@@ -5,12 +5,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "cfg.h"
 #include "version.h"
 
 #define USER_AGENT "RedOnion-RomM/" ROMM_VERSION
+// 2026-01-01: a device clock before it is certainly wrong
+#define CLOCK_SANE ((time_t)1767225600)
 #define MAX_JSON (16 * 1024 * 1024)
 
 void net_init(void) { curl_global_init(CURL_GLOBAL_DEFAULT); }
@@ -132,6 +135,17 @@ static long finish_on(CURL *c, bool keep, CURLcode rc, struct curl_slist *h, cha
     curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
     if (rc != CURLE_OK && code < 400 && err)
         snprintf(err, errlen, "%s", curl_easy_strerror(rc));
+    if (rc == CURLE_PEER_FAILED_VERIFICATION && err) {
+        // A Miyoo Mini has no battery clock: after a power loss it starts
+        // in the past and every HTTPS certificate is "not yet valid".
+        time_t now = time(NULL);
+        if (now < CLOCK_SANE) {
+            char d[16];
+            strftime(d, sizeof(d), "%Y-%m-%d", localtime(&now));
+            snprintf(err, errlen, "Device date is wrong (%s): certificates fail. Set it in Onion: Tweaks > System > Date and time.", d);
+        }
+        fprintf(stderr, "TLS verification failed (%s), device time %ld\n", curl_easy_strerror(rc), (long)now);
+    }
     if (code >= 400 && err) {
         if (code == 401 || code == 403)
             snprintf(err, errlen, "Login refused (HTTP %ld)", code);
