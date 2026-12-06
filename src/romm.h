@@ -28,6 +28,7 @@ typedef struct {
     int count;
     char folder[64]; // Roms folder, "" when none known
     int local;       // games in it on the Miyoo
+    bool missing;    // only a folder on the Miyoo: RomM has no such platform (id 0)
 } Platform;
 
 typedef struct {

@@ -604,8 +604,13 @@ static bool load_platforms(bool fresh)
         j = keep;
     }
     plat_free();
-    int n = cJSON_GetArraySize(j), none_rom = 0, hidden = 0;
-    plats = calloc(n > 0 ? n : 1, sizeof(Platform));
+    int n = cJSON_GetArraySize(j), none_rom = 0, hidden = 0, missing = 0;
+    // room for the Roms folders RomM has no platform of
+    static char folders[160][64];
+    int nf = platmap_listRomFolders(folders, 160);
+    plats = calloc(n + nf + 1, sizeof(Platform));
+    char (*taken)[64] = calloc(n + 1, 64); // the folders of RomM's platforms, also the hidden ones
+    int nt = 0;
     const cJSON *p;
     cJSON_ArrayForEach(p, j)
     {
@@ -623,6 +628,8 @@ static bool load_platforms(bool fresh)
         snprintf(pl->fs_slug, sizeof(pl->fs_slug), "%s", jstr(p, "fs_slug"));
         if (!platmap_folder(pl->slug, pl->fs_slug, pl->folder, sizeof(pl->folder)))
             pl->folder[0] = '\0';
+        if (pl->folder[0] && taken)
+            snprintf(taken[nt++], 64, "%s", pl->folder);
         pl->local = local_games(pl->folder);
         // shown: with games on the Miyoo, the others unless hidden (also without games in RomM: to upload to)
         if (pl->local == 0 && g_cfg.hide_platforms) {
@@ -633,8 +640,30 @@ static bool load_platforms(bool fresh)
             none_rom += count <= 0;
     }
     cJSON_Delete(j);
-    fprintf(stderr, "platforms: %d shown (%d none in RomM), %d without games here hidden\n", plat_n, none_rom,
-            hidden);
+    // folders with games RomM has no platform for: to create it there and upload them
+    for (int f = 0; f < nf; f++) {
+        char slug[64];
+        bool known = false;
+        for (int t = 0; t < nt && !known; t++)
+            known = !strcasecmp(taken[t], folders[f]);
+        if (known || !platmap_slug(folders[f], slug, sizeof(slug)))
+            continue;
+        int local = local_games(folders[f]);
+        if (local == 0)
+            continue;
+        Platform *pl = &plats[plat_n++];
+        const char *label = icons_label(folders[f]);
+        snprintf(pl->name, sizeof(pl->name), "%s", label ? label : folders[f]);
+        snprintf(pl->slug, sizeof(pl->slug), "%s", slug);
+        snprintf(pl->fs_slug, sizeof(pl->fs_slug), "%s", slug);
+        snprintf(pl->folder, sizeof(pl->folder), "%s", folders[f]);
+        pl->local = local;
+        pl->missing = true;
+        missing++;
+    }
+    free(taken);
+    fprintf(stderr, "platforms: %d shown (%d none in RomM, %d not in RomM), %d without games here hidden\n",
+            plat_n, none_rom, missing, hidden);
     qsort(plats, plat_n, sizeof(Platform), cmp_plat);
     if (plat_sel >= plat_n + PLAT_ROW0)
         plat_sel = 0;
@@ -1203,6 +1232,62 @@ static bool open_local(const Platform *p)
     return true;
 }
 
+// A Roms folder RomM has no platform of: the platform created there (its
+// folder in RomM's library), the list read again, its games opened to upload
+static bool create_platform(int idx)
+{
+    Platform p = plats[idx];
+    char text[400];
+    snprintf(text, sizeof(text), "RomM has no %s yet. Create it (\"%s\" in RomM's library) to upload the games of Roms/%s?",
+             p.name, p.fs_slug, p.folder);
+    if (!confirm("Create in RomM?", text, "Create"))
+        return false;
+    loading("Creating the platform...");
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "fs_slug", p.fs_slug);
+    char *json = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    Buf b;
+    char err[256] = "";
+    long code = net_sendJson("POST", "/api/platforms", json ? json : "{}", &b, err, sizeof(err));
+    free(json);
+    cJSON *j = b.data ? cJSON_Parse(b.data) : NULL;
+    int id = code >= 200 && code < 300 && j ? (int)jnum(j, "id") : 0;
+    char detail[200];
+    snprintf(detail, sizeof(detail), "%s", j ? jstr(j, "detail") : "");
+    cJSON_Delete(j);
+    buf_free(&b);
+    fprintf(stderr, "create platform %s: %ld, id %d\n", p.fs_slug, code, id);
+    if (code == 401 || code == 403) {
+        message("Not allowed",
+                "RomM refused it: your user needs the right to edit platforms, and this device paired again "
+                "(settings) so that it may.",
+                C_RED);
+        return false;
+    }
+    if (code == 0) {
+        net_failed("The platform could not be created.", err);
+        return false;
+    }
+    if (id <= 0) {
+        snprintf(text, sizeof(text), "RomM did not create it (%ld). %s", code, detail[0] ? detail : err);
+        message("Not created", text, C_RED);
+        return false;
+    }
+    // RomM's list again: the new platform in it, in its place
+    if (!load_platforms(true))
+        return false;
+    for (int i = 0; i < plat_n; i++)
+        if (plats[i].id == id) {
+            plat_sel = i + PLAT_ROW0;
+            if (!plats[i].folder[0]) // RomM named it otherwise: the folder it came from
+                snprintf(plats[i].folder, sizeof(plats[i].folder), "%s", p.folder);
+            return open_local(&plats[i]);
+        }
+    message("Created", "The platform is in RomM now, but not in its list yet. Try again in a moment.", C_YELLOW);
+    return false;
+}
+
 typedef struct {
     Progress *pr;
     int64_t base, total;
@@ -1587,7 +1672,8 @@ static void draw_platforms(void)
         Platform *p = &plats[idx - PLAT_ROW0];
         char cnt[16];
         snprintf(cnt, sizeof(cnt), "%d", p->count);
-        int cw = gfx_text(g_font.small, cnt, LIST_X + LIST_W - 14, y + 12, C_DIM, 0, ALIGN_RIGHT);
+        int cw = gfx_text(g_font.small, p->missing ? "new" : cnt, LIST_X + LIST_W - 14, y + 12,
+                          p->missing ? C_YELLOW : C_DIM, 0, ALIGN_RIGHT);
         SDL_Surface *ic = icons_get(p->folder, ICON_SZ);
         if (ic)
             gfx_blit(ic, LIST_X + 16 + (ICON_SZ - ic->w) / 2, y + (ROW_H - ic->h) / 2);
@@ -1639,11 +1725,13 @@ static void draw_platforms(void)
         int lines = gfx_wrap(g_font.title, p->name, x + 16, y + 16, SIDE_W - 32, 30, 0, 3, C_TEXT);
         int ty = y + 24 + (lines > 3 ? 3 : lines) * 30;
         char t[64];
-        if (p->count > 0)
+        if (p->missing)
+            snprintf(t, sizeof(t), "Not in RomM yet");
+        else if (p->count > 0)
             snprintf(t, sizeof(t), "%d %s in RomM", p->count, p->count == 1 ? "game" : "games");
         else
             snprintf(t, sizeof(t), "None in RomM yet");
-        gfx_text(g_font.body, t, x + 16, ty, C_DIM, SIDE_W - 32, ALIGN_LEFT);
+        gfx_text(g_font.body, t, x + 16, ty, p->missing ? C_YELLOW : C_DIM, SIDE_W - 32, ALIGN_LEFT);
         snprintf(t, sizeof(t), "%d on this Miyoo", p->local);
         gfx_text(g_font.body, t, x + 16, ty + 26, p->local ? C_TEXT : C_FAINT, SIDE_W - 32, ALIGN_LEFT);
         ty += 66;
@@ -1662,8 +1750,9 @@ static void draw_platforms(void)
         if (p->folder[0]) {
             int hy = y + BODY_H - 24 - 76;
             gfx_fill(x + 16, hy, SIDE_W - 32, 1, C_LINE);
-            gfx_wrap(g_font.small, p->count > 0 ? "SELECT: its games only on this Miyoo, to upload to RomM."
-                                                : "A or SELECT: its games on this Miyoo, to upload to RomM.",
+            gfx_wrap(g_font.small, p->missing      ? "A: create the platform in RomM, then upload its games."
+                                   : p->count > 0 ? "SELECT: its games only on this Miyoo, to upload to RomM."
+                                                  : "A or SELECT: its games on this Miyoo, to upload to RomM.",
                      x + 16, hy + 12, SIDE_W - 32, 19, 0, 3, C_DIM);
         }
     }
@@ -1884,14 +1973,16 @@ static void sync_saves(bool automatic)
         return;
     }
     SyncPlatform *sp = calloc(plat_n > 0 ? plat_n : 1, sizeof(SyncPlatform));
-    for (int i = 0; i < plat_n; i++) {
-        sp[i].id = plats[i].id;
-        sp[i].folder = plats[i].folder;
-    }
+    int sn = 0;
+    for (int i = 0; i < plat_n; i++)
+        if (!plats[i].missing) {
+            sp[sn].id = plats[i].id;
+            sp[sn++].folder = plats[i].folder;
+        }
     sync_under = SDL_ConvertSurface(g_screen, g_screen->format, SDL_SWSURFACE);
     SyncUi ui = {.status = sync_status, .conflict = sync_conflict};
     SyncResult *r = &sync_last;
-    saves_sync(sp, plat_n, &ui, r);
+    saves_sync(sp, sn, &ui, r);
     free(sp);
     sync_done = true;
     sync_when = time(NULL);
@@ -2184,7 +2275,7 @@ static bool pair_device(void)
     cJSON *scopes = cJSON_AddArrayToObject(o, "requested_scopes");
     const char *want[] = {"me.read", "roms.read", "platforms.read", "assets.read",
                           "devices.read", "devices.write", "roms.user.read", "collections.read",
-                          "assets.write", "roms.write", "tasks.run"};
+                          "assets.write", "roms.write", "tasks.run", "platforms.write"};
     for (size_t i = 0; i < sizeof(want) / sizeof(want[0]); i++)
         cJSON_AddItemToArray(scopes, cJSON_CreateString(want[i]));
     char *json = cJSON_PrintUnformatted(o);
@@ -2768,6 +2859,13 @@ int main(void)
             else if (k == BTN_Y || (k == BTN_A && plat_sel == ROW_SEARCH)) {
                 if (search(0, NULL))
                     scr = SCR_ROMS;
+            }
+            else if ((k == BTN_A || k == BTN_SELECT) && plat_sel >= PLAT_ROW0 && plat_sel - PLAT_ROW0 < plat_n &&
+                     plats[plat_sel - PLAT_ROW0].missing) { // a folder only here: the platform made in RomM
+                if (create_platform(plat_sel - PLAT_ROW0)) {
+                    local_back = SCR_PLATFORMS;
+                    scr = SCR_LOCAL;
+                }
             }
             else if (k == BTN_A && plat_sel >= PLAT_ROW0 && plat_sel - PLAT_ROW0 < plat_n &&
                      plats[plat_sel - PLAT_ROW0].count <= 0) { // nothing in RomM: what can go there

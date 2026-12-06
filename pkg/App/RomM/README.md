@@ -50,7 +50,10 @@ RomM's web page.
   uploaded.
 - Platforms RomM has no games of yet are listed too (shown with 0), to
   upload to; **A** on one opens its games on the Miyoo to upload.
-  RomM must know the platform (its folder in RomM's library).
+- A Roms folder with games whose platform RomM does not have is listed as
+  **new**: **A** creates the platform in RomM (its folder in RomM's library)
+  and opens its games to upload. This needs the right to edit platforms:
+  a device paired before 0.1.2 must be paired again.
 
 The list of platforms: Settings > **Platforms without games here** leaves
 out the platforms whose Roms folder on the Miyoo has no games (Onion makes

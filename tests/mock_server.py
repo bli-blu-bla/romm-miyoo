@@ -170,6 +170,13 @@ class H(BaseHTTPRequestHandler):
             if STATE["polls"] < 3: return self.send(400, dict(detail="authorization_pending"))
             return self.send(200, dict(access_token=DEVTOKEN, device_id="dev-42", scopes=[], expires_at=None))
         if not self.authed(): return self.send(401, dict(detail="Not authenticated"))
+        if u.path == "/api/platforms":
+            sys.stderr.write("mock: ADD-PLATFORM " + json.dumps(body) + "\n")
+            names = dict(atari2600="Atari 2600")
+            if body.get("fs_slug") not in names: return self.send(400, dict(detail="Platform not supported"))
+            pl = dict(id=200, slug=body["fs_slug"], fs_slug=body["fs_slug"], name=names[body["fs_slug"]], display_name=names[body["fs_slug"]], rom_count=0)
+            PLATFORMS.append(pl)
+            return self.send(200, pl)
         if u.path == "/api/devices":
             sys.stderr.write("mock: register " + json.dumps(body) + "\n")
             return self.send(201, dict(device_id="dev-basic", name=body.get("name"), created_at="now"))

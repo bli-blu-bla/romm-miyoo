@@ -58,6 +58,10 @@ case "$SETUP" in
          mkdir -p "$P" && convert -size 120x130 xc:none -fill '#3388ff' -draw 'rectangle 20,20 100,110' "$OUT/Icons/Default/ps.png"
          printf '{"label":"PS1","icon":"../../Icons/Default/ps.png","rompath":"../../Roms/PS"}' > "$P/config.json"
          printf 'url=%s\ntoken=tok-123\nroms_root=%s\n' $U "$OUT/Roms" ;;
+  newplat) # games in a folder RomM has no platform for: created there, then uploaded
+         mkdir -p "$OUT/Roms/ATARI" "$OUT/Emu/ATARI" && printf pitfall > "$OUT/Roms/ATARI/Pitfall Homebrew.a26"
+         printf '{"label":"Atari 2600","icon":"../../Icons/Default/atari.png","rompath":"../../Roms/ATARI"}' > "$OUT/Emu/ATARI/config.json"
+         printf 'url=%s\ntoken=tok-123\nroms_root=%s\nhide_platforms=1\n' $U "$OUT/Roms" ;;
   hide)  # platforms without games on the Miyoo left out
          echo rom > "$OUT/Roms/GBA/Fusion (USA).gba"
          printf 'url=%s\ntoken=tok-123\nroms_root=%s\nhide_platforms=1\n' $U "$OUT/Roms" ;;

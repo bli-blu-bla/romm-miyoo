@@ -34,6 +34,7 @@ check search "search request sent" "grep -q 'search_term=me' $O/search/server.lo
 # Pairing as a device, then games sent from RomM
 $RUN device "DAwwwABBAwwM" pre 1
 check device "pairing page address with user_code" "grep -q 'pairing: open http://127.0.0.1:8080/pair/device?user_code=' $O/device/app.log"
+check device "pairing asks for the right to create platforms" "grep 'mock: init' $O/device/server.log | grep -q platforms.write"
 check device "offered for installs in RomM after pairing" "grep -q 'REPORT /api/devices/dev-42 {\"capabilities\": {\"remote_install\": true}}' $O/device/server.log"
 check device "token and device id saved" "grep -q 'device_id=dev-42' $O/device/home/romm.cfg"
 check device "sent game installed, reported done" "grep -q 'installs/r1 {\"status\": \"done\"' $O/device/server.log"
@@ -99,16 +100,22 @@ check upload "progress of upload all shown" "grep -q 'upload: 1 found in RomM un
 
 # A platform without games in RomM, with games on the Miyoo: listed, A opens them to upload
 $RUN n64 "UUUAXAAM" n64
-check n64 "platform with games only here listed" "grep -q 'platforms: 25 shown (1 none in RomM), 0 without games here hidden' $O/n64/app.log"
+check n64 "platform with games only here listed" "grep -q 'platforms: 25 shown (1 none in RomM, 0 not in RomM), 0 without games here hidden' $O/n64/app.log"
 check n64 "console icon of Onion's menu found" "grep -q 'icons: 2 consoles' $O/n64/app.log && grep -q 'icon N64 loaded' $O/n64/app.log"
 check n64 "icon of a console not active in Onion (Package Manager)" "grep -q 'icon PS loaded' $O/n64/app.log"
+# A folder with games RomM has no platform of: created in RomM, then uploaded to
+$RUN newplat "DDAAXAAM" newplat
+check newplat "folder RomM lacks listed" "grep -q 'platforms: 1 shown (0 none in RomM, 1 not in RomM), 25 without games here hidden' $O/newplat/app.log"
+check newplat "platform created in RomM" "grep -q 'ADD-PLATFORM {\"fs_slug\": \"atari2600\"}' $O/newplat/server.log && grep -q 'create platform atari2600: 200, id 200' $O/newplat/app.log"
+check newplat "its games uploaded to it" "grep -q 'UPLOAD-DONE platform=200 name=Pitfall Homebrew.a26' $O/newplat/server.log"
+
 $RUN pmgr "UUM" n64
 check pmgr "console not active in Onion: noted in the side panel" "grep -q 'console PS only in the Package Manager' $O/pmgr/app.log && ! grep -q 'console N64 only' $O/pmgr/app.log"
 check n64 "its games uploaded to it" "grep -q 'UPLOAD-START .* platform=5 name=Mario Homebrew.z64' $O/n64/server.log"
 # Setting: platforms without games on the Miyoo hidden
 $RUN hide "SDDDDDDABM" hide
-check hide "only platforms with games here shown" "grep -q 'platforms: 1 shown (0 none in RomM), 24 without games here hidden' $O/hide/app.log"
-check hide "shown again by the setting, saved" "grep -q 'platforms: 25 shown (1 none in RomM), 0 without games here hidden' $O/hide/app.log && grep -q '^hide_platforms=0' $O/hide/home/romm.cfg"
+check hide "only platforms with games here shown" "grep -q 'platforms: 1 shown (0 none in RomM, 0 not in RomM), 24 without games here hidden' $O/hide/app.log"
+check hide "shown again by the setting, saved" "grep -q 'platforms: 25 shown (1 none in RomM, 0 not in RomM), 0 without games here hidden' $O/hide/app.log && grep -q '^hide_platforms=0' $O/hide/home/romm.cfg"
 
 # Opened again: only what changed in RomM asked for (a game renamed, one added)
 MOCK_CHANGED=1 $RUN upkept "DDDEM" upkept

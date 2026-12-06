@@ -15,6 +15,7 @@
 
 typedef struct {
     char folder[64];
+    char label[64];     // the console's name in Onion's menu
     char path[PATH_MAX];
     int size;           // the size it was loaded at, 0: not yet
     SDL_Surface *img;   // NULL when it could not be loaded
@@ -83,6 +84,9 @@ static void scan_dir(const char *dir, const char *home, const char *pack, bool a
             memset(ico, 0, sizeof(*ico));
             snprintf(ico->folder, sizeof(ico->folder), "%s", folder);
             ico->active = active;
+            const cJSON *lb = cJSON_GetObjectItem(j, "label");
+            if (cJSON_IsString(lb))
+                snprintf(ico->label, sizeof(ico->label), "%s", lb->valuestring);
             if (!active)
                 fprintf(stderr, "console %s only in the Package Manager\n", folder);
             if (cJSON_IsString(ic) && ic->valuestring[0]) {
@@ -184,6 +188,16 @@ int icons_active(const char *folder)
         scan();
     Icon *ico = find(folder);
     return ico ? ico->active : -1;
+}
+
+const char *icons_label(const char *folder)
+{
+    if (!folder || !folder[0])
+        return NULL;
+    if (!scanned)
+        scan();
+    Icon *ico = find(folder);
+    return ico && ico->label[0] ? ico->label : NULL;
 }
 
 void icons_free(void)

@@ -11,6 +11,8 @@ SDL_Surface *icons_get(const char *folder, int size);
 // Whether Onion has the console of Roms/<folder> active: 1 yes, 0 only in
 // its Package Manager, -1 not known (no config.json with that rompath).
 int icons_active(const char *folder);
+// The console's name in Onion's menu ("label"), NULL when none
+const char *icons_label(const char *folder);
 void icons_free(void);
 
 #endif

@@ -129,6 +129,17 @@ bool platmap_folder(const char *slug, const char *fs_slug, char *out, size_t siz
     return rom_folder_named(fs_slug, out, size) || rom_folder_named(slug, out, size);
 }
 
+bool platmap_slug(const char *folder, char *out, size_t size)
+{
+    for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); i++)
+        if (!strcasecmp(table[i].folder, folder)) {
+            size_t n = strcspn(table[i].slugs, ",");
+            snprintf(out, size, "%.*s", (int)n, table[i].slugs);
+            return true;
+        }
+    return false;
+}
+
 static int cmp_names(const void *a, const void *b) { return strcasecmp(a, b); }
 
 int platmap_listRomFolders(char names[][64], int max)
