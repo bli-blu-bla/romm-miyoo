@@ -1,0 +1,6 @@
+/.onion/
+/build/
+/dist/
+*.o
+/build-arm/
+/.idea/

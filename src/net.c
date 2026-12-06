@@ -1,0 +1,313 @@
+#include "net.h"
+
+#include <curl/curl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "cfg.h"
+
+#define USER_AGENT "RedOnion-RomM/0.1"
+#define MAX_JSON (16 * 1024 * 1024)
+
+void net_init(void) { curl_global_init(CURL_GLOBAL_DEFAULT); }
+void net_quit(void) { curl_global_cleanup(); }
+
+void buf_free(Buf *b)
+{
+    free(b->data);
+    b->data = NULL;
+    b->len = 0;
+}
+
+char *net_escape(const char *s)
+{
+    char *e = curl_easy_escape(NULL, s, 0);
+    char *out = strdup(e ? e : "");
+    curl_free(e);
+    return out;
+}
+
+static size_t to_buf(char *ptr, size_t sz, size_t n, void *ud)
+{
+    Buf *b = ud;
+    size_t add = sz * n;
+    if (b->len + add > MAX_JSON)
+        return 0;
+    char *p = realloc(b->data, b->len + add + 1);
+    if (!p)
+        return 0;
+    memcpy(p + b->len, ptr, add);
+    b->data = p;
+    b->len += add;
+    b->data[b->len] = '\0';
+    return add;
+}
+
+static bool is_full_url(const char *path)
+{
+    return !strncmp(path, "http://", 7) || !strncmp(path, "https://", 8);
+}
+
+// Characters curl refuses in a URL, percent-encoded: RomM's cover paths
+// end in ?ts=<updated_at>, a date with a space ("2026-12-05 15:51:00").
+// curl fails on it ("URL using bad/illegal format"), a browser encodes it.
+static void encode_url(char *url, size_t size)
+{
+    char out[2048];
+    size_t o = 0;
+    for (const unsigned char *p = (const unsigned char *)url; *p && o + 4 < sizeof(out); p++) {
+        if (*p <= 0x20 || *p >= 0x7f || *p == '"' || *p == '<' || *p == '>' || *p == '\\' ||
+            *p == '^' || *p == '`' || *p == '{' || *p == '|' || *p == '}') {
+            snprintf(out + o, sizeof(out) - o, "%%%02X", *p);
+            o += 3;
+        }
+        else
+            out[o++] = (char)*p;
+    }
+    out[o] = '\0';
+    snprintf(url, size, "%s", out);
+}
+
+static CURL *easy(const char *path, struct curl_slist **headers, char *url, size_t urlsize)
+{
+    CURL *c = curl_easy_init();
+    if (!c)
+        return NULL;
+    bool own = !is_full_url(path);
+    if (own)
+        snprintf(url, urlsize, "%s%s", g_cfg.url, path);
+    else
+        snprintf(url, urlsize, "%s", path);
+    encode_url(url, urlsize);
+    curl_easy_setopt(c, CURLOPT_URL, url);
+    curl_easy_setopt(c, CURLOPT_USERAGENT, USER_AGENT);
+    curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(c, CURLOPT_MAXREDIRS, 5L);
+    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 8L);
+    curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");
+
+    char ca[CFG_STR + 32];
+    snprintf(ca, sizeof(ca), "%s/cacert.pem", g_home);
+    if (access(ca, R_OK) == 0)
+        curl_easy_setopt(c, CURLOPT_CAINFO, ca);
+    if (own && g_cfg.insecure) {
+        curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
+        curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
+    }
+
+    *headers = curl_slist_append(*headers, "Accept: application/json");
+    if (own) {
+        if (g_cfg.token[0]) {
+            char h[CFG_STR + 32];
+            snprintf(h, sizeof(h), "Authorization: Bearer %s", g_cfg.token);
+            *headers = curl_slist_append(*headers, h);
+        }
+        else if (g_cfg.user[0]) {
+            curl_easy_setopt(c, CURLOPT_HTTPAUTH, (long)CURLAUTH_BASIC);
+            curl_easy_setopt(c, CURLOPT_USERNAME, g_cfg.user);
+            curl_easy_setopt(c, CURLOPT_PASSWORD, g_cfg.pass);
+        }
+    }
+    return c;
+}
+
+static long finish(CURL *c, CURLcode rc, struct curl_slist *h, char *err, size_t errlen)
+{
+    long code = 0;
+    curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
+    if (rc != CURLE_OK && code < 400 && err)
+        snprintf(err, errlen, "%s", curl_easy_strerror(rc));
+    if (code >= 400 && err) {
+        if (code == 401 || code == 403)
+            snprintf(err, errlen, "Login refused (HTTP %ld)", code);
+        else
+            snprintf(err, errlen, "Server error (HTTP %ld)", code);
+    }
+    curl_slist_free_all(h);
+    curl_easy_cleanup(c);
+    return code;
+}
+
+long net_get(const char *path, Buf *out, char *err, size_t errlen)
+{
+    struct curl_slist *h = NULL;
+    char url[2048];
+    memset(out, 0, sizeof(*out));
+    CURL *c = easy(path, &h, url, sizeof(url));
+    if (!c)
+        return 0;
+    curl_easy_setopt(c, CURLOPT_HTTPHEADER, h);
+    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, to_buf);
+    curl_easy_setopt(c, CURLOPT_WRITEDATA, out);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT, 45L);
+    CURLcode rc = curl_easy_perform(c);
+    return finish(c, rc, h, err, errlen);
+}
+
+long net_postJson(const char *path, const char *json, bool auth, Buf *out, char *err, size_t errlen)
+{
+    struct curl_slist *h = NULL;
+    char url[2048];
+    memset(out, 0, sizeof(*out));
+    char token[CFG_STR], user[CFG_STR];
+    if (!auth) { // a pairing exchange is made without the old login
+        memcpy(token, g_cfg.token, sizeof(token));
+        memcpy(user, g_cfg.user, sizeof(user));
+        g_cfg.token[0] = g_cfg.user[0] = '\0';
+    }
+    CURL *c = easy(path, &h, url, sizeof(url));
+    if (!auth) {
+        memcpy(g_cfg.token, token, sizeof(token));
+        memcpy(g_cfg.user, user, sizeof(user));
+    }
+    if (!c)
+        return 0;
+    h = curl_slist_append(h, "Content-Type: application/json");
+    curl_easy_setopt(c, CURLOPT_HTTPHEADER, h);
+    curl_easy_setopt(c, CURLOPT_POSTFIELDS, json);
+    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, to_buf);
+    curl_easy_setopt(c, CURLOPT_WRITEDATA, out);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT, 30L);
+    CURLcode rc = curl_easy_perform(c);
+    return finish(c, rc, h, err, errlen);
+}
+
+long net_sendJson(const char *method, const char *path, const char *json, Buf *out, char *err, size_t errlen)
+{
+    struct curl_slist *h = NULL;
+    char url[2048];
+    memset(out, 0, sizeof(*out));
+    CURL *c = easy(path, &h, url, sizeof(url));
+    if (!c)
+        return 0;
+    h = curl_slist_append(h, "Content-Type: application/json");
+    curl_easy_setopt(c, CURLOPT_HTTPHEADER, h);
+    curl_easy_setopt(c, CURLOPT_CUSTOMREQUEST, method);
+    curl_easy_setopt(c, CURLOPT_POSTFIELDS, json ? json : "");
+    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, to_buf);
+    curl_easy_setopt(c, CURLOPT_WRITEDATA, out);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT, 20L);
+    CURLcode rc = curl_easy_perform(c);
+    return finish(c, rc, h, err, errlen);
+}
+
+typedef struct {
+    FILE *fp;
+    size_t written, max;
+    net_progress_cb cb;
+    void *ud;
+} Dl;
+
+static size_t to_file(char *ptr, size_t sz, size_t n, void *ud)
+{
+    Dl *d = ud;
+    size_t add = sz * n;
+    if (d->max && d->written + add > d->max)
+        return 0;
+    size_t w = fwrite(ptr, 1, add, d->fp);
+    d->written += w;
+    return w;
+}
+
+static int xfer(void *ud, curl_off_t total, curl_off_t now, curl_off_t ut, curl_off_t un)
+{
+    (void)ut;
+    (void)un;
+    Dl *d = ud;
+    if (d->cb && !d->cb(d->ud, (int64_t)now, (int64_t)total))
+        return 1; // aborts with CURLE_ABORTED_BY_CALLBACK
+    return 0;
+}
+
+long net_download(const char *path, const char *dest, size_t max_bytes,
+                  net_progress_cb cb, void *ud, char *err, size_t errlen)
+{
+    char part[2048];
+    snprintf(part, sizeof(part), "%s.part", dest);
+    Dl d = {.fp = fopen(part, "wb"), .max = max_bytes, .cb = cb, .ud = ud};
+    if (!d.fp) {
+        if (err)
+            snprintf(err, errlen, "Cannot write %s", part);
+        return 0;
+    }
+    struct curl_slist *h = NULL;
+    char url[2048];
+    CURL *c = easy(path, &h, url, sizeof(url));
+    if (!c) {
+        fclose(d.fp);
+        unlink(part);
+        return 0;
+    }
+    curl_easy_setopt(c, CURLOPT_HTTPHEADER, h);
+    curl_easy_setopt(c, CURLOPT_FAILONERROR, 1L);
+    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, to_file);
+    curl_easy_setopt(c, CURLOPT_WRITEDATA, &d);
+    curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, xfer);
+    curl_easy_setopt(c, CURLOPT_XFERINFODATA, &d);
+    // stalled for 30 s below 512 B/s: given up (no overall time limit)
+    curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 512L);
+    curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 30L);
+    curl_easy_setopt(c, CURLOPT_BUFFERSIZE, 128L * 1024L);
+    CURLcode rc = curl_easy_perform(c);
+    bool flushed = fflush(d.fp) == 0;
+    fsync(fileno(d.fp));
+    bool closed = fclose(d.fp) == 0;
+    if (rc == CURLE_ABORTED_BY_CALLBACK && err) {
+        snprintf(err, errlen, "Cancelled");
+        rc = CURLE_ABORTED_BY_CALLBACK;
+    }
+    long code = finish(c, rc, h, rc == CURLE_ABORTED_BY_CALLBACK ? NULL : err, errlen);
+    if (rc == CURLE_WRITE_ERROR && err)
+        snprintf(err, errlen, "Write failed (SD card full?)");
+    if (rc != CURLE_OK || code < 200 || code >= 300 || !flushed || !closed) {
+        unlink(part);
+        if (rc == CURLE_OK && (!flushed || !closed) && err)
+            snprintf(err, errlen, "Write failed (SD card full?)");
+        return rc == CURLE_OK && code >= 200 && code < 300 ? 0 : (code >= 400 ? code : 0);
+    }
+    if (rename(part, dest) != 0) {
+        unlink(part);
+        if (err)
+            snprintf(err, errlen, "Cannot rename to %s", dest);
+        return 0;
+    }
+    return code;
+}
+
+long net_upload(const char *path, const char *field, const char *file, const char *filename,
+                Buf *out, char *err, size_t errlen)
+{
+    struct curl_slist *h = NULL;
+    char url[2048];
+    memset(out, 0, sizeof(*out));
+    CURL *c = easy(path, &h, url, sizeof(url));
+    if (!c)
+        return 0;
+    curl_mime *mime = curl_mime_init(c);
+    curl_mimepart *part = curl_mime_addpart(mime);
+    curl_mime_name(part, field);
+    if (curl_mime_filedata(part, file) != CURLE_OK) {
+        if (err)
+            snprintf(err, errlen, "Cannot read %s", file);
+        curl_mime_free(mime);
+        curl_slist_free_all(h);
+        curl_easy_cleanup(c);
+        return 0;
+    }
+    curl_mime_filename(part, filename);
+    curl_mime_type(part, "application/octet-stream");
+    curl_easy_setopt(c, CURLOPT_HTTPHEADER, h);
+    curl_easy_setopt(c, CURLOPT_MIMEPOST, mime);
+    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, to_buf);
+    curl_easy_setopt(c, CURLOPT_WRITEDATA, out);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT, 120L);
+    CURLcode rc = curl_easy_perform(c);
+    long code = finish(c, rc, h, err, errlen);
+    curl_mime_free(mime);
+    return code;
+}

@@ -1,0 +1,6 @@
+{
+  "label": "RomM",
+  "icon": "/mnt/SDCARD/Icons/Default/app/romm.png",
+  "launch": "launch.sh",
+  "description": "Browse and download games from your RomM server"
+}

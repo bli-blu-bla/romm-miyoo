@@ -1,0 +1,43 @@
+#!/bin/sh
+# One scripted run of the host build against the mock RomM.
+#   run.sh <name> <keys> <setup> [1: the mock has games sent to the device]
+# keys: see scripted_key() in src/main.c. setup: the romm.cfg to start with.
+# Output in /out/<name>: shots/ (PNG per step), app.log, server.log, Roms/, home/
+set -e
+NAME=$1 KEYS=$2 SETUP=$3 QUEUE=${4:-0}
+OUT=/out/$NAME
+rm -rf "$OUT"; mkdir -p "$OUT/shots" "$OUT/home"
+for d in GBA SFC PS GB FC; do mkdir -p "$OUT/Roms/$d"; done
+SAVES=0; [ "$SETUP" = saves ] && SAVES=1
+MOCK_SAVES=$SAVES MOCK_QUEUE=$QUEUE python3 -I /ws/tests/mock_server.py 2>"$OUT/server.log" &
+MOCK=$!
+sleep 1
+U=http://127.0.0.1:8080
+case "$SETUP" in
+  none)  printf 'roms_root=%s\n' "$OUT/Roms" ;;
+  url)   printf 'url=%s\nroms_root=%s\n' $U "$OUT/Roms" ;;
+  token) printf 'url=%s\ntoken=tok-123\nroms_root=%s\n' $U "$OUT/Roms" ;;
+  user)  printf 'url=127.0.0.1:8080/\nuser=senku\npass=secret\nroms_root=%s\n' "$OUT/Roms" ;;
+  bad)   printf 'url=%s\ntoken=wrong\nroms_root=%s\n' $U "$OUT/Roms" ;;
+  down)  printf 'url=http://127.0.0.1:9\ntoken=x\nroms_root=%s\n' "$OUT/Roms" ;;
+  saves) # games with saves, as Onion keeps them; RomM has some too
+         G="$OUT/Roms/GBA" S="$OUT/Saves/CurrentProfile/saves/gpSP"
+         mkdir -p "$S" "$OUT/Saves/CurrentProfile/states/Snes9x" "$OUT/Emu/SFC" "$OUT/RetroArch/.retroarch/cores"
+         for g in "Fusion (USA)" "Minish Adventure (Europe)" "Advance Wars (USA)" "Homebrew"; do echo rom > "$G/$g.gba"; done
+         echo rom > "$OUT/Roms/SFC/Super Metroid (Japan, USA).sfc"
+         printf fusion-local > "$S/Fusion (USA).srm"
+         printf minish-local > "$S/Minish Adventure (Europe).srm"
+         printf aw-same > "$S/Advance Wars (USA).srm"
+         printf hb > "$S/Homebrew.srm"
+         echo state > "$OUT/Saves/CurrentProfile/states/Snes9x/Super Metroid (Japan, USA).state.auto"
+         printf 'cd /mnt/SDCARD/RetroArch\n./retroarch -v -L .retroarch/cores/snes9x_libretro.so "$1"\n' > "$OUT/Emu/SFC/launch.sh"
+         printf 'display_name = "SNES"\ncorename = "Snes9x"\n' > "$OUT/RetroArch/.retroarch/cores/snes9x_libretro.info"
+         printf 'url=%s\ntoken=tok-123\ndevice_id=dev-42\nroms_root=%s\n' $U "$OUT/Roms" ;;
+  pre)   touch "$OUT/Roms/SFC/Super Metroid (Japan, USA).sfc"
+         printf 'url=%s\nroms_root=%s\n' $U "$OUT/Roms" ;;
+esac > "$OUT/home/romm.cfg"
+SDL_VIDEODRIVER=dummy ROMM_HOME="$OUT/home" ROMM_KEYS="$KEYS" ROMM_SHOTS="$OUT/shots" \
+  timeout 300 /tmp/romm-host > "$OUT/app.log" 2>&1 || echo "app exit $?" >> "$OUT/app.log"
+kill $MOCK 2>/dev/null || true
+for f in "$OUT"/shots/*.bmp; do [ -e "$f" ] && convert "$f" "${f%.bmp}.png" && rm "$f"; done
+true
