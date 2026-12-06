@@ -48,14 +48,15 @@ RomM's web page.
   older version of this app may not do either: pair it again.
 - Only single files: a game in a folder (multi-disc) is shown but not
   uploaded.
-- Platforms RomM has no games of yet are listed too when their folder on
-  the Miyoo has games (shown with 0); **A** on one opens its games to upload.
+- Platforms RomM has no games of yet are listed too (shown with 0), to
+  upload to; **A** on one opens its games on the Miyoo to upload.
   RomM must know the platform (its folder in RomM's library).
 
 The list of platforms: Settings > **Platforms without games here** leaves
 out the platforms whose Roms folder on the Miyoo has no games (Onion makes
 an empty folder for most consoles) or shows them (the default, to download
-from them).
+from them or upload to them). Platforms with games on the Miyoo are always
+listed.
 
 ## Saves
 

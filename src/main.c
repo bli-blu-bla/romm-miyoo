@@ -602,7 +602,7 @@ static bool load_platforms(bool fresh)
         j = keep;
     }
     plat_free();
-    int n = cJSON_GetArraySize(j), only_here = 0, hidden = 0;
+    int n = cJSON_GetArraySize(j), none_rom = 0, hidden = 0;
     plats = calloc(n > 0 ? n : 1, sizeof(Platform));
     const cJSON *p;
     cJSON_ArrayForEach(p, j)
@@ -622,17 +622,17 @@ static bool load_platforms(bool fresh)
         if (!platmap_folder(pl->slug, pl->fs_slug, pl->folder, sizeof(pl->folder)))
             pl->folder[0] = '\0';
         pl->local = local_games(pl->folder);
-        // shown: with games on the Miyoo (to upload), or in RomM unless hidden
-        if (pl->local == 0 && (count <= 0 || g_cfg.hide_platforms)) {
-            hidden += count > 0;
+        // shown: with games on the Miyoo, the others unless hidden (also without games in RomM: to upload to)
+        if (pl->local == 0 && g_cfg.hide_platforms) {
+            hidden++;
             plat_n--;
         }
         else
-            only_here += count <= 0;
+            none_rom += count <= 0;
     }
     cJSON_Delete(j);
-    fprintf(stderr, "platforms: %d shown (%d only on the Miyoo), %d without games here hidden\n", plat_n,
-            only_here, hidden);
+    fprintf(stderr, "platforms: %d shown (%d none in RomM), %d without games here hidden\n", plat_n, none_rom,
+            hidden);
     qsort(plats, plat_n, sizeof(Platform), cmp_plat);
     if (plat_sel >= plat_n + PLAT_ROW0)
         plat_sel = 0;
@@ -1653,7 +1653,7 @@ static void draw_platforms(void)
     }
     if (plat_n == 0)
         gfx_text(g_font.body, g_cfg.hide_platforms ? "No platforms with games here (see settings)."
-                                                   : "No platforms with games on the server.",
+                                                   : "RomM has no platforms.",
                  LIST_X + 16, BODY_Y + 60, C_DIM, LIST_W, ALIGN_LEFT);
 
     const char *hints[] = {"A", "Open", "Y", "Search", "START", "Settings", "MENU", "Exit"};
@@ -1968,7 +1968,7 @@ static const char *settings_help[SET_COUNT] = {
     "The password for the user name. Stored on the SD card in romm.cfg.",
     "For a server with its own (self-signed) HTTPS certificate. Leave off otherwise.",
     "Copy a game's cover into Roms/<console>/Imgs when it is downloaded, as its box art.",
-    "RomM's platforms with no games in their Roms folder on this Miyoo: shown or left out of the list. Platforms with games here are always shown, also without games in RomM (to upload them).",
+    "RomM's platforms with no games in their Roms folder on this Miyoo: shown (also those without games in RomM, to upload to) or left out of the list. Platforms with games here are always shown.",
     "Saves kept the same as in RomM. At start: each time the app opens, and by hand. Manual: only with \"Sync saves\" in the list. Off: left alone.",
     "Checks the address and the login.",
     "Deletes the covers and RomM's answers kept on the SD card (platforms and the like, kept a day). Loaded again when needed.",

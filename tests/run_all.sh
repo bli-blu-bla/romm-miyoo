@@ -99,12 +99,12 @@ check upload "progress of upload all shown" "grep -q 'upload: 1 found in RomM un
 
 # A platform without games in RomM, with games on the Miyoo: listed, A opens them to upload
 $RUN n64 "UUUAXAAM" n64
-check n64 "platform with games only here listed" "grep -q 'platforms: 25 shown (1 only on the Miyoo), 0 without games here hidden' $O/n64/app.log"
+check n64 "platform with games only here listed" "grep -q 'platforms: 25 shown (1 none in RomM), 0 without games here hidden' $O/n64/app.log"
 check n64 "its games uploaded to it" "grep -q 'UPLOAD-START .* platform=5 name=Mario Homebrew.z64' $O/n64/server.log"
 # Setting: platforms without games on the Miyoo hidden
 $RUN hide "SDDDDDDABM" hide
-check hide "only platforms with games here shown" "grep -q 'platforms: 1 shown (0 only on the Miyoo), 23 without games here hidden' $O/hide/app.log"
-check hide "shown again by the setting, saved" "grep -q 'platforms: 24 shown (0 only on the Miyoo), 0 without games here hidden' $O/hide/app.log && grep -q '^hide_platforms=0' $O/hide/home/romm.cfg"
+check hide "only platforms with games here shown" "grep -q 'platforms: 1 shown (0 none in RomM), 24 without games here hidden' $O/hide/app.log"
+check hide "shown again by the setting, saved" "grep -q 'platforms: 25 shown (1 none in RomM), 0 without games here hidden' $O/hide/app.log && grep -q '^hide_platforms=0' $O/hide/home/romm.cfg"
 
 # Opened again: only what changed in RomM asked for (a game renamed, one added)
 MOCK_CHANGED=1 $RUN upkept "DDDEM" upkept
