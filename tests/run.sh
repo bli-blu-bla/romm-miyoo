@@ -48,6 +48,10 @@ case "$SETUP" in
          printf poke > "$G/$(printf 'Pok\303\251mon') Hack.gba"
          mkdir -p "$G/Multi Game" "$G/Imgs" && echo x > "$G/Multi Game/a.bin"
          printf 'url=%s\ntoken=tok-123\nroms_root=%s\n' $U "$OUT/Roms" ;;
+  upkept) # RomM's games of the platform kept by the upload run: only changes asked for
+         cp -r /out/upload/Roms/GBA "$OUT/Roms/" && mkdir -p "$OUT/home/cache"
+         cp /out/upload/home/cache/names-1.txt "$OUT/home/cache/"
+         printf 'url=%s\ntoken=tok-123\nroms_root=%s\n' $U "$OUT/Roms" ;;
   cached) # the answers kept by the device run: RomM not asked again
          cp /out/device/home/cache.json "$OUT/home/"
          sed "s#^roms_root=.*#roms_root=$OUT/Roms#" /out/device/home/romm.cfg ;;

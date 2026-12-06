@@ -139,7 +139,9 @@ hand: unzip its `RomM.zip` onto the SD card.
 - `platforms.cfg`: folders chosen for platforms
 - `games.cfg`: which game in RomM each game on the SD card is (for saves)
 - `save-backup/`: saves and resume points replaced by a sync
-- `cache/`: covers already downloaded (Settings > Clear cache)
+- `cache/`: covers already downloaded, and `names-<platform>.txt`: the games
+  RomM has for a platform, so that the "only on the Miyoo" list asks RomM
+  only for what changed since (Settings > Clear cache)
 - `cache.json`: RomM's answers kept between starts, for this server and user:
   the platforms and whether games can be sent to devices (a day each), and
   that this device's abilities were declared. Settings > Clear cache empties

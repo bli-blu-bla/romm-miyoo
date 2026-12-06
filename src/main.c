@@ -29,6 +29,7 @@
 #include "platmap.h"
 #include "romm.h"
 #include "saves.h"
+#include "srvlist.h"
 #include "update.h"
 
 #define PAGE 60
@@ -350,6 +351,23 @@ static void loading(const char *text)
     draw_card(w, h, &x, &y);
     gfx_spinner(x + 46, y + h / 2, 14, SDL_GetTicks());
     gfx_text(g_font.body, text, x + 80, y + h / 2 - 12, C_TEXT, w - 100, ALIGN_LEFT);
+    gfx_flip();
+}
+
+// A card with a bar: `now` of `total` steps (total 0: none yet)
+static void step_card(const char *title, const char *line, int64_t now, int64_t total)
+{
+    int x, y, w = 500, h = 150;
+    draw_card(w, h, &x, &y);
+    gfx_text(g_font.title, title, x + 24, y + 16, C_TEXT, w - 48, ALIGN_LEFT);
+    gfx_text(g_font.body, line, x + 24, y + 56, C_DIM, w - 48, ALIGN_LEFT);
+    int bx = x + 24, by = y + 100, bw = w - 48;
+    gfx_round(bx, by, bw, 14, 7, C_BG);
+    if (total > 0 && now > 0) {
+        int fw = (int)(bw * (double)(now > total ? total : now) / total);
+        if (fw >= 14)
+            gfx_round(bx, by, fw, 14, 7, C_ACCENT);
+    }
     gfx_flip();
 }
 
@@ -1066,55 +1084,40 @@ static LocalGame *lg = NULL;
 static int lg_n = 0, lg_cap = 0, lg_sel = 0, lg_scroll = 0;
 static Platform lg_plat;  // the platform of the list
 static int lg_uploaded = 0; // not yet scanned by RomM
+static int up_i = 0, up_n = 0; // "Upload all": the game being uploaded (from 1), of how many
 
 static int cmp_local(const void *a, const void *b)
 {
     return strcasecmp(((const LocalGame *)a)->name, ((const LocalGame *)b)->name);
 }
 
-// The file names RomM has for the platform (safe_name'd fs_name, and
-// fs_name_no_ext), NULL when they could not be loaded
-static char **server_names(int platform_id, int *count)
+static void names_progress(void *ud, int done, int total, bool full)
 {
-    char **names = NULL;
-    int n = 0, cap = 0, total = 1;
-    for (int offset = 0; offset < total && !quit;) {
-        char path[256];
-        snprintf(path, sizeof(path),
-                 "/api/roms?platform_ids=%d&limit=250&offset=%d&with_char_index=false&with_filter_values=false",
-                 platform_id, offset);
-        cJSON *j = api_get(path, "The games in RomM could not be loaded.");
-        if (!j) {
-            for (int i = 0; i < n; i++)
-                free(names[i]);
-            free(names);
-            return NULL;
-        }
-        const cJSON *items = cJSON_GetObjectItemCaseSensitive(j, "items");
-        int add = cJSON_GetArraySize(items);
-        total = (int)jnum(j, "total");
-        const cJSON *r;
-        cJSON_ArrayForEach(r, items)
-        {
-            if (n + 2 > cap) {
-                cap = cap ? cap * 2 : 256;
-                names = realloc(names, cap * sizeof(char *));
-            }
-            char fs[256];
-            safe_name(jstr(r, "fs_name"), fs, sizeof(fs));
-            names[n++] = strdup(fs);
-            names[n++] = strdup(jstr(r, "fs_name_no_ext"));
-        }
-        cJSON_Delete(j);
-        if (add == 0)
-            break;
-        offset += add;
-    }
-    *count = n;
-    return names;
+    (void)ud;
+    char line[128];
+    if (total > 0)
+        snprintf(line, sizeof(line), full ? "RomM's games: %d of %d" : "Changed in RomM: %d of %d", done, total);
+    else
+        snprintf(line, sizeof(line), full ? "RomM's games: %d" : "Nothing changed in RomM", done);
+    step_card("Comparing with RomM", line, done, total);
 }
 
-// The local games of the platform RomM does not have (by name)
+// RomM has Roms/<folder>/<name>: by its file name, or remembered as one of its games
+static bool in_romm(const SrvList *l, char **names, const char *folder, const char *name)
+{
+    char stem[256];
+    snprintf(stem, sizeof(stem), "%s", name);
+    char *dot = strrchr(stem, '.');
+    if (dot && dot != stem)
+        *dot = '\0';
+    for (int i = 0; i < l->n; i++)
+        if (!strcasecmp(names[i], name) || !strcasecmp(names[i], stem) ||
+            !strcasecmp(l->r[i].fs_name_no_ext, name) || !strcasecmp(l->r[i].fs_name_no_ext, stem))
+            return true;
+    int id = saves_knownId(folder, name);
+    return id && srvlist_hasId(l, id);
+}
+
 static bool open_local(const Platform *p)
 {
     if (!p->folder[0]) {
@@ -1125,11 +1128,20 @@ static bool open_local(const Platform *p)
     lg_plat = *p;
     lg_n = lg_sel = lg_scroll = 0;
     lg_uploaded = 0;
-    loading("Comparing with RomM...");
-    int sn = 0;
-    char **sv = server_names(p->id, &sn);
-    if (!sv)
+    step_card("Comparing with RomM", "Asking RomM what is new...", 0, 0);
+    SrvList sl;
+    long code = 0;
+    char err[256] = "";
+    if (!srvlist_load(p->id, &sl, names_progress, NULL, &code, err, sizeof(err))) {
+        net_failed("The games in RomM could not be loaded.", err);
         return false;
+    }
+    char **sv = malloc((sl.n ? sl.n : 1) * sizeof(char *)); // file names as the app saves them
+    for (int i = 0; i < sl.n; i++) {
+        char fs[256];
+        safe_name(sl.r[i].fs_name, fs, sizeof(fs));
+        sv[i] = strdup(fs);
+    }
     char dir[PATH_MAX];
     snprintf(dir, sizeof(dir), "%s/%s", g_cfg.roms_root, p->folder);
     DIR *d = opendir(dir);
@@ -1137,15 +1149,7 @@ static bool open_local(const Platform *p)
     while (d && (e = readdir(d))) {
         if (saves_notGame(e->d_name))
             continue;
-        char stem[256];
-        snprintf(stem, sizeof(stem), "%s", e->d_name);
-        char *dot = strrchr(stem, '.');
-        if (dot && dot != stem)
-            *dot = '\0';
-        bool there = false;
-        for (int i = 0; i < sn && !there; i++)
-            there = !strcasecmp(sv[i], e->d_name) || !strcasecmp(sv[i], stem);
-        if (there)
+        if (in_romm(&sl, sv, p->folder, e->d_name))
             continue;
         char p2[PATH_MAX + 260];
         snprintf(p2, sizeof(p2), "%s/%s", dir, e->d_name);
@@ -1164,9 +1168,10 @@ static bool open_local(const Platform *p)
     }
     if (d)
         closedir(d);
-    for (int i = 0; i < sn; i++)
+    for (int i = 0; i < sl.n; i++)
         free(sv[i]);
     free(sv);
+    srvlist_free(&sl);
     qsort(lg, lg_n, sizeof(LocalGame), cmp_local);
     return true;
 }
@@ -1193,6 +1198,8 @@ static void upload_cancel(const char *upload_id)
 }
 
 // One game into RomM's platform folder. False when cancelled.
+static void draw_local(void);
+
 static bool upload_game(LocalGame *g)
 {
     if (g->dir) {
@@ -1204,8 +1211,17 @@ static bool upload_game(LocalGame *g)
     snprintf(file, sizeof(file), "%s/%s/%s", g_cfg.roms_root, lg_plat.folder, g->name);
 
     // the same game under another name: not uploaded twice
+    char title[64] = "Uploading to RomM";
+    if (up_n > 0)
+        snprintf(title, sizeof(title), "Uploading %d of %d", up_i, up_n);
     if (g->size <= SAVES_MAX_HASH) {
-        loading("Checking RomM...");
+        if (up_n > 0) {
+            char line[300];
+            snprintf(line, sizeof(line), "In RomM already? %s", g->name);
+            step_card(title, line, up_i - 1, up_n);
+        }
+        else
+            loading("Checking RomM...");
         int id = saves_findByHash(lg_plat.id, file);
         if (id) {
             g->state = UP_THERE;
@@ -1268,7 +1284,7 @@ static bool upload_game(LocalGame *g)
     Rom shown = {0};
     snprintf(shown.name, sizeof(shown.name), "%s", g->name);
     shown.size = g->size;
-    Progress pr = {.rom = &shown, .started = SDL_GetTicks(), .last_t = SDL_GetTicks(), .title = "Uploading to RomM"};
+    Progress pr = {.rom = &shown, .started = SDL_GetTicks(), .last_t = SDL_GetTicks(), .title = title};
     pr.under = SDL_ConvertSurface(g_screen, g_screen->format, SDL_SWSURFACE);
     char *buf = malloc(UPLOAD_CHUNK);
     bool ok = buf != NULL;
@@ -1382,16 +1398,24 @@ static void upload_all(void)
     snprintf(q, sizeof(q), "Upload %d %s (%s) to RomM?", n, n == 1 ? "game" : "games", sz);
     if (!confirm("Upload all", q, "Upload"))
         return;
-    int failed = 0;
+    int failed = 0, there = 0;
+    up_i = 0;
+    up_n = n;
     for (int i = 0; i < lg_n && !quit; i++) {
         LocalGame *g = &lg[i];
         if (g->dir || g->state == UP_DONE || g->state == UP_THERE)
             continue;
         lg_sel = i;
+        up_i++;
+        draw_local(); // the list follows
         if (!upload_game(g))
             break; // cancelled: the rest too
         failed += g->state == UP_FAILED;
+        there += g->state == UP_THERE;
     }
+    up_i = up_n = 0;
+    if (there)
+        fprintf(stderr, "upload: %d found in RomM under another name\n", there);
     if (failed) {
         char t[300];
         snprintf(t, sizeof(t), "%d %s could not be uploaded. Select one to see why.", failed,

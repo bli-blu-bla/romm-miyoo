@@ -24,7 +24,7 @@ def rom(id, pid, name, fs, size, summary, genres, year, regions, multi=False):
         platform_slug=p["slug"], platform_fs_slug=p["fs_slug"], platform_display_name=p["display_name"],
         fs_size_bytes=size, has_multiple_files=multi, files=[{}]*(3 if multi else 1),
         path_cover_small="/assets/romm/resources/roms/%d/cover/small.png?ts=2026-12-05 15:51:00.123456+00:00" % id, path_cover_large="/assets/romm/resources/roms/%d/cover/big.png?ts=2026-12-05 15:51:00.123456+00:00" % id,
-        url_cover="", regions=regions, summary=summary,
+        url_cover="", regions=regions, summary=summary, updated_at="2026-12-01T10:00:00.000000+00:00",
         metadatum=dict(genres=genres, companies=["Nintendo"], first_release_date=int(time.mktime((year,6,1,0,0,0,0,0,0)))*1000))
 
 LOREM = ("A young hero sets out to rescue the princess and save the kingdom from an ancient evil. "
@@ -88,6 +88,12 @@ def negotiate(body):
     sys.stderr.write("mock: NEGOTIATE " + json.dumps(body) + " -> " + json.dumps([(o["action"], o["rom_id"]) for o in ops]) + "\n")
     return dict(session_id=SESSION[0], operations=ops, total_upload=0, total_download=0, total_conflict=0, total_no_op=0, total_delete=0)
 
+# MOCK_CHANGED=1: a game renamed and one added since the device's last look, MOCK_DROP=1: one removed
+if os.environ.get("MOCK_CHANGED") == "1":
+    ROMS[1]["fs_name"] = "Fusion (USA) (Rev 1).gba"; ROMS[1]["fs_name_no_ext"] = "Fusion (USA) (Rev 1)"; ROMS[1]["updated_at"] = "2026-12-06T09:00:00.000000+00:00"
+    ROMS.append(dict(ROMS[2], id=8, fs_name="My Hack.gba", fs_name_no_ext="My Hack", updated_at="2026-12-06T09:30:00.000000+00:00"))
+if os.environ.get("MOCK_DROP") == "1":
+    ROMS.pop(2)
 for i in range(130):
     ROMS.append(rom(1000+i, 100, "Pile game %03d" % i, "Pile %03d.gb" % i, 65536, "", [], 1990, []))
 
@@ -216,6 +222,7 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/api/roms":
             items = ROMS
             if "platform_ids" in q: items = [r for r in items if r["platform_id"] == int(q["platform_ids"][0])]
+            if "updated_after" in q: items = [r for r in items if r["updated_at"] > q["updated_after"][0]]
             if "search_term" in q: items = [r for r in items if all(w in (r["name"] + " " + r["fs_name"]).lower() for w in q["search_term"][0].lower().split())]
             off = int(q.get("offset", ["0"])[0]); lim = int(q.get("limit", ["50"])[0])
             return self.send(200, dict(items=items[off:off+lim], total=len(items), limit=lim, offset=off))

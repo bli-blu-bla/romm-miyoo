@@ -99,5 +99,6 @@ screenshot in `build/tests/<run>/shots/`, and `tests/run_all.sh` checks the
 results: downloads, covers (the small one first, fetched ahead over one kept
 connection), multi-file games, search, device pairing, games sent from
 RomM, save sync (upload, download into the right core folder, conflicts,
-off by default), uploading games RomM lacks, the app's update from a mock
+off by default), uploading games RomM lacks (RomM's list of a platform kept,
+only changes asked for again), the app's update from a mock
 GitHub release (installed, up to date, damaged download), and error handling.

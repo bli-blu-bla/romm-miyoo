@@ -33,6 +33,8 @@ typedef struct {
 // A game put on the SD card by the app: Roms/<folder>/<entry> is RomM's
 // rom_id (games.cfg in the app's folder).
 void saves_remember(int rom_id, const char *folder, const char *entry);
+// The rom_id remembered for Roms/<folder>/<entry> (this server's), 0 none
+int saves_knownId(const char *folder, const char *entry);
 
 // Not a game in a Roms folder: lists, pictures, Onion's caches, ...
 bool saves_notGame(const char *name);

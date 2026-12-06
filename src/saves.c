@@ -248,6 +248,13 @@ static void known_set(int id, const char *folder, const char *entry)
     snprintf(k->entry, sizeof(k->entry), "%s", entry);
 }
 
+int saves_knownId(const char *folder, const char *entry)
+{
+    known_load();
+    const Known *k = known_byEntry(folder, entry);
+    return k ? k->id : 0;
+}
+
 void saves_remember(int rom_id, const char *folder, const char *entry)
 {
     known_load();

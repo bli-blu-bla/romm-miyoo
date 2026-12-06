@@ -94,6 +94,19 @@ check upload "big game in two chunks, put together whole" "grep -q 'name=My Hack
 check upload "name outside Latin-1 in the body, not the header" "grep -q 'name=Pokémon Hack.gba size=4 chunks=1 header-name=Pok_' $L"
 check upload "folder game not uploaded" "! grep -q 'UPLOAD-START.*Multi' $L"
 check upload "platform scanned afterwards" "grep -q 'SCAN {\"type\": \"quick\", \"platforms\": \[1\]}' $L"
+check upload "RomM's games of the platform kept" "grep -q '^since	2026-12-01T10:00:00' $O/upload/home/cache/names-1.txt && grep -q '^2	Fusion (USA).gba	Fusion (USA)' $O/upload/home/cache/names-1.txt"
+check upload "progress of upload all shown" "grep -q 'upload: 1 found in RomM under another name' $O/upload/app.log"
+
+# Opened again: only what changed in RomM asked for (a game renamed, one added)
+MOCK_CHANGED=1 $RUN upkept "DDDEM" upkept
+L=$O/upkept/server.log
+check upkept "only the changes asked for" "grep -q 'platform_ids=1&limit=250&offset=0&order_by=id&updated_after=2026-12-01T10%3A00%3A00.000000%2B00%3A00' $L && ! grep -q 'platform_ids=1&limit=250&offset=0&order_by=id&with' $L"
+check upkept "changes merged into the kept list" "grep -q '^2	Fusion (USA) (Rev 1).gba' $O/upkept/home/cache/names-1.txt && grep -q '^8	My Hack.gba' $O/upkept/home/cache/names-1.txt && grep -q '^since	2026-12-06T09:30' $O/upkept/home/cache/names-1.txt"
+check upkept "kept list counted against RomM's" "grep -q 'srvlist 1: 4 games kept, up to date' $O/upkept/app.log"
+# A game removed in RomM: the count differs, everything loaded again
+MOCK_DROP=1 $RUN updrop "DDDEM" upkept
+check updrop "removal noticed, loaded again" "grep -q 'srvlist 1: 3 kept, RomM has 2: loaded again' $O/updrop/app.log && grep -q 'platform_ids=1&limit=250&offset=0&order_by=id&with' $O/updrop/server.log && ! grep -q '^3	' $O/updrop/home/cache/names-1.txt"
+
 check upload "pairing asks for upload and scan rights" "grep -q 'roms.write.*tasks.run' $O/device/server.log"
 
 # Update of the app from GitHub: START, up to "Update app" (the last row), A, A to install
