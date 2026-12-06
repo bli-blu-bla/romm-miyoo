@@ -25,6 +25,7 @@
 #include "cache.h"
 #include "cfg.h"
 #include "gfx.h"
+#include "icons.h"
 #include "net.h"
 #include "platmap.h"
 #include "romm.h"
@@ -39,6 +40,7 @@
 #define LIST_ROWS (BODY_H / ROW_H)
 #define SIDE_X 400
 #define SIDE_W 228
+#define ICON_SZ 30 // console icons in the list of platforms
 
 typedef enum { SCR_PLATFORMS, SCR_ROMS, SCR_DETAIL, SCR_LOCAL } Screen;
 
@@ -1563,6 +1565,13 @@ static void draw_platforms(void)
     gfx_header("RomM", server_label);
     int n = plat_n + PLAT_ROW0;
     ensure_visible(plat_sel, &plat_scroll, LIST_ROWS, n);
+    // the console icons of Onion's menu, when there are any: names in a column after them
+    int tx = LIST_X + 16;
+    for (int i = 0; i < plat_n; i++)
+        if (icons_get(plats[i].folder, ICON_SZ)) {
+            tx = LIST_X + 16 + ICON_SZ + 10;
+            break;
+        }
     for (int i = 0; i < LIST_ROWS && plat_scroll + i < n; i++) {
         int idx = plat_scroll + i, y = BODY_Y + i * ROW_H;
         bool sel = idx == plat_sel;
@@ -1579,8 +1588,11 @@ static void draw_platforms(void)
         char cnt[16];
         snprintf(cnt, sizeof(cnt), "%d", p->count);
         int cw = gfx_text(g_font.small, cnt, LIST_X + LIST_W - 14, y + 12, C_DIM, 0, ALIGN_RIGHT);
-        gfx_text(g_font.body, p->name, LIST_X + 16, y + 9, sel ? C_TEXT : p->folder[0] ? C_TEXT : C_DIM,
-                 LIST_W - 40 - cw, ALIGN_LEFT);
+        SDL_Surface *ic = icons_get(p->folder, ICON_SZ);
+        if (ic)
+            gfx_blit(ic, LIST_X + 16 + (ICON_SZ - ic->w) / 2, y + (ROW_H - ic->h) / 2);
+        gfx_text(g_font.body, p->name, tx, y + 9, sel ? C_TEXT : p->folder[0] ? C_TEXT : C_DIM,
+                 LIST_X + LIST_W - 24 - cw - tx, ALIGN_LEFT);
     }
     draw_scrollbar(LIST_X + LIST_W + 4, BODY_Y + 6, BODY_H - 12, plat_scroll, LIST_ROWS, n);
 
@@ -2856,6 +2868,7 @@ int main(void)
     roms_clear();
     free(roms);
     plat_free();
+    icons_free();
     gfx_quit();
     net_quit();
     return restart ? 3 : 0; // 3: launch.sh starts the new version

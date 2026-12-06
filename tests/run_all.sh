@@ -100,6 +100,7 @@ check upload "progress of upload all shown" "grep -q 'upload: 1 found in RomM un
 # A platform without games in RomM, with games on the Miyoo: listed, A opens them to upload
 $RUN n64 "UUUAXAAM" n64
 check n64 "platform with games only here listed" "grep -q 'platforms: 25 shown (1 none in RomM), 0 without games here hidden' $O/n64/app.log"
+check n64 "console icon of Onion's menu found" "grep -q 'icons: 1 consoles' $O/n64/app.log && grep -q 'icon N64 loaded' $O/n64/app.log"
 check n64 "its games uploaded to it" "grep -q 'UPLOAD-START .* platform=5 name=Mario Homebrew.z64' $O/n64/server.log"
 # Setting: platforms without games on the Miyoo hidden
 $RUN hide "SDDDDDDABM" hide

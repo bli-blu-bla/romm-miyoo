@@ -57,6 +57,8 @@ out the platforms whose Roms folder on the Miyoo has no games (Onion makes
 an empty folder for most consoles) or shows them (the default, to download
 from them or upload to them). Platforms with games on the Miyoo are always
 listed.
+Each platform has the console icon of Onion's menu next to it (the icon
+pack chosen in Onion, from `Emu/<console>/config.json`).
 
 ## Saves
 

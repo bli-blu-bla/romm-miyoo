@@ -50,6 +50,9 @@ case "$SETUP" in
          printf 'url=%s\ntoken=tok-123\nroms_root=%s\n' $U "$OUT/Roms" ;;
   n64)   # games in a folder of a platform RomM has no games of
          mkdir -p "$OUT/Roms/N64" && printf n64game > "$OUT/Roms/N64/Mario Homebrew.z64"
+         # its console icon, as Onion's menu has it
+         mkdir -p "$OUT/Emu/N64" "$OUT/Icons/Default" && convert -size 120x130 xc:none -fill '#ff8800' -draw 'circle 60,65 60,10' "$OUT/Icons/Default/n64.png"
+         printf '{"label":"N64","icon":"../../Icons/Default/n64.png","rompath":"../../Roms/N64"}' > "$OUT/Emu/N64/config.json"
          printf 'url=%s\ntoken=tok-123\nroms_root=%s\n' $U "$OUT/Roms" ;;
   hide)  # platforms without games on the Miyoo left out
          echo rom > "$OUT/Roms/GBA/Fusion (USA).gba"
