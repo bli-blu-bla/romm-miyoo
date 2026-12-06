@@ -12,19 +12,26 @@
 #define BODY_Y HEADER_H
 #define BODY_H (SCR_H - HEADER_H - FOOTER_H)
 
-// Colours (0xRRGGBB)
-#define C_BG 0x121019
-#define C_PANEL 0x1c1926
-#define C_PANEL2 0x262236
-#define C_LINE 0x332e47
-#define C_ACCENT 0x7c5cff
-#define C_ACCENT_DIM 0x3b2f73
-#define C_TEXT 0xedeaf6
-#define C_DIM 0x9a94b0
-#define C_FAINT 0x625c78
-#define C_GREEN 0x4cd38a
-#define C_RED 0xff5c7a
-#define C_YELLOW 0xffc857
+// Colours (0xRRGGBB). The look: a shelf of game cartridges in violet
+// plastic; the selected row is the cartridge pulled out, its paper label
+// light with dark print (C_LABEL*).
+#define C_BG 0x16122a
+#define C_PANEL 0x211b3b
+#define C_PANEL2 0x2e2652
+#define C_LINE 0x3a3166
+#define C_ACCENT 0x8b6dff
+#define C_ACCENT_DIM 0x3d3175
+#define C_TEXT 0xf1edff
+#define C_DIM 0xa8a2c8
+#define C_FAINT 0x6f6896
+#define C_GREEN 0x57e3a6
+#define C_RED 0xff6b81
+#define C_YELLOW 0xffc35a
+#define C_LABEL 0xe9e3ff      // the selected row's label
+#define C_LABEL_INK 0x1c1538  // printed on it
+#define C_LABEL_DIM 0x62579a  // its smaller print
+#define C_LABEL_GRIP 0xbdb1f0 // the grip ridges
+#define C_LABEL_GREEN 0x13875a
 
 enum { ALIGN_LEFT, ALIGN_CENTER, ALIGN_RIGHT };
 
@@ -46,6 +53,13 @@ void gfx_flip(void);
 void gfx_fill(int x, int y, int w, int h, Uint32 rgb);
 void gfx_round(int x, int y, int w, int h, int r, Uint32 rgb);
 void gfx_shade(int x, int y, int w, int h, Uint8 alpha); // darken
+// A cartridge's outline: corners rounded by r, the top right one cut off
+// by `cut` pixels at 45 degrees
+void gfx_cart(int x, int y, int w, int h, int cut, int r, Uint32 rgb);
+// The selected row: a cartridge's label with grip ridges at its left
+void gfx_selRow(int x, int y, int w, int h);
+// The app's mark (as its icon): an arrow into a tray, h high
+void gfx_mark(int x, int y, int h);
 // Text cut with "..." to maxw (0: no limit). Returns the width drawn.
 int gfx_text(TTF_Font *f, const char *s, int x, int y, Uint32 rgb, int maxw, int align);
 int gfx_textW(TTF_Font *f, const char *s);

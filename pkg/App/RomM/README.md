@@ -25,7 +25,7 @@ and then every 30 seconds, downloads them, and tells RomM how it went
 (installed, already there, or failed with the reason). Games sent while the
 app is closed wait on the server until it is opened again.
 
-The panel beside "Search all games..." shows the state: *Ready for games*,
+The panel beside "Search all games" shows the state: *Ready for games*,
 *Server not reached* (asked again later, less often, without messages),
 *Sending is off* (enable installing on devices in RomM), or *Not paired*.
 

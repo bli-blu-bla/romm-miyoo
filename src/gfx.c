@@ -140,6 +140,50 @@ void gfx_round(int x, int y, int w, int h, int r, Uint32 rgb)
     }
 }
 
+// How far row i of a shape h high is inset by a corner of radius r
+static int corner_inset(int i, int h, int r)
+{
+    int k = i < r ? i : i >= h - r ? h - 1 - i : -1;
+    if (k < 0)
+        return 0;
+    double dy = r - k - 0.5;
+    return r - (int)(sqrt((double)r * r - dy * dy) + 0.5);
+}
+
+void gfx_cart(int x, int y, int w, int h, int cut, int r, Uint32 rgb)
+{
+    if (r * 2 > h)
+        r = h / 2;
+    for (int i = 0; i < h; i++) {
+        int in = corner_inset(i, h, r);
+        int right = cut - i > in ? cut - i : in;
+        gfx_fill(x + in, y + i, w - in - right, 1, rgb);
+    }
+}
+
+void gfx_selRow(int x, int y, int w, int h)
+{
+    gfx_cart(x, y, w, h, 10, 6, C_LABEL);
+    for (int i = 0; i < 2; i++)
+        gfx_fill(x + 5 + i * 4, y + 8, 2, h - 16, C_LABEL_GRIP);
+}
+
+void gfx_mark(int x, int y, int h)
+{
+    // as the app's icon: an arrow into a tray with RomM's buttons
+    int w = h + h / 8, ty = y + h / 2, th = h - h / 2;
+    gfx_round(x, ty, w, th, h / 6, 0xbda5cf);
+    int d = h / 7 < 3 ? 3 : h / 7, dy = ty + th - d - h / 8;
+    static const Uint32 btn[3] = {0xe5c7a7, 0xe1a38e, 0x1e1640};
+    for (int i = 0; i < 3; i++)
+        gfx_round(x + w / 2 - d / 2 + (i - 1) * (d + d / 2 + 1), dy, d, d, d / 2, btn[i]);
+    int cx = x + w / 2, stem = h / 4, aw = h * 5 / 8;
+    int head = y + h * 3 / 8;
+    gfx_fill(cx - stem / 2, y, stem, head - y, 0x9c88e0);
+    for (int i = 0; i <= aw / 2; i++)
+        gfx_fill(cx - aw / 2 + i, head + i, aw - 2 * i, 1, 0x9c88e0);
+}
+
 void gfx_shade(int x, int y, int w, int h, Uint8 alpha)
 {
     if (x < 0) { w += x; x = 0; }
@@ -264,8 +308,16 @@ int gfx_wrap(TTF_Font *f, const char *s, int x, int y, int w, int line_h,
             memcpy(buf, p, e);
             buf[e] = '\0';
             if (gfx_textW(f, buf) > w) {
-                if (best == 0)
-                    best = e; // one word wider than the line: cut with "..."
+                // one word wider than the line (an address): broken where
+                // the line ends
+                while (best == 0 && e > 1) {
+                    do
+                        e--;
+                    while (e > 1 && ((unsigned char)p[e] & 0xC0) == 0x80);
+                    buf[e] = '\0';
+                    if (gfx_textW(f, buf) <= w)
+                        best = e;
+                }
                 break;
             }
             best = e;
@@ -298,34 +350,32 @@ int gfx_wrap(TTF_Font *f, const char *s, int x, int y, int w, int line_h,
 
 int gfx_hint(int x, int y, const char *btn, const char *label)
 {
+    // face buttons round, the others (START, SELECT, MENU) a pill
     int bw = gfx_textW(g_font.small, btn);
     int gw = bw + 14 < 24 ? 24 : bw + 14;
     gfx_round(x, y, gw, 24, 12, C_PANEL2);
     gfx_text(g_font.small, btn, x + gw / 2, y + 3, C_TEXT, 0, ALIGN_CENTER);
-    int lw = gfx_text(g_font.small, label, x + gw + 6, y + 3, C_DIM, 0, ALIGN_LEFT);
-    return gw + 6 + lw + 16;
+    int lw = gfx_text(g_font.small, label, x + gw + 7, y + 3, C_DIM, 0, ALIGN_LEFT);
+    return gw + 7 + lw + 18;
 }
 
 void gfx_footer(const char *const *hints, int n)
 {
-    gfx_fill(0, SCR_H - FOOTER_H, SCR_W, FOOTER_H, C_PANEL);
-    gfx_fill(0, SCR_H - FOOTER_H, SCR_W, 1, C_LINE);
-    int x = 12;
+    gfx_fill(0, SCR_H - FOOTER_H, SCR_W, FOOTER_H, C_BG);
+    gfx_fill(12, SCR_H - FOOTER_H, SCR_W - 24, 1, C_LINE);
+    int x = 14;
     for (int i = 0; i < n; i++)
         x += gfx_hint(x, SCR_H - FOOTER_H + 6, hints[2 * i], hints[2 * i + 1]);
 }
 
 void gfx_header(const char *title, const char *sub)
 {
-    gfx_fill(0, 0, SCR_W, HEADER_H, C_PANEL);
-    gfx_fill(0, HEADER_H - 1, SCR_W, 1, C_LINE);
-    // the RomM mark: a small accent pill
-    gfx_round(12, 13, 22, 22, 6, C_ACCENT);
-    gfx_text(g_font.small, "R", 23, 15, 0xffffff, 0, ALIGN_CENTER);
-    int x = 44;
-    x += gfx_text(g_font.title, title, x, 9, C_TEXT, 330, ALIGN_LEFT);
+    gfx_fill(0, 0, SCR_W, HEADER_H, C_BG);
+    gfx_mark(14, 11, 26);
+    int sw = 0;
     if (sub && *sub)
-        gfx_text(g_font.small, sub, SCR_W - 14, 16, C_DIM, 250, ALIGN_RIGHT);
+        sw = gfx_text(g_font.small, sub, SCR_W - 16, 16, C_FAINT, 250, ALIGN_RIGHT);
+    gfx_text(g_font.title, title, 52, 9, C_TEXT, SCR_W - 52 - 32 - sw, ALIGN_LEFT);
 }
 
 void gfx_spinner(int cx, int cy, int r, Uint32 ticks)
@@ -335,7 +385,7 @@ void gfx_spinner(int cx, int cy, int r, Uint32 ticks)
         double a = i * M_PI / 4;
         int px = cx + (int)(cos(a) * r), py = cy + (int)(sin(a) * r);
         int age = (head - i + 8) % 8;
-        Uint32 c = age == 0 ? C_ACCENT : age < 3 ? C_ACCENT_DIM : C_LINE;
+        Uint32 c = age == 0 ? C_LABEL : age < 3 ? C_ACCENT : C_LINE;
         gfx_round(px - 4, py - 4, 8, 8, 4, c);
     }
 }

@@ -251,10 +251,8 @@ static void draw_scrollbar(int x, int y, int h, int scroll, int rows, int n)
 
 static void draw_row_bg(int y, bool selected)
 {
-    if (selected) {
-        gfx_round(LIST_X, y + 2, LIST_W, ROW_H - 4, 8, C_ACCENT_DIM);
-        gfx_round(LIST_X, y + 8, 4, ROW_H - 16, 2, C_ACCENT);
-    }
+    if (selected)
+        gfx_selRow(LIST_X, y + 2, LIST_W, ROW_H - 4);
 }
 
 static int move_sel(SDLKey k, int sel, int n, int page)
@@ -433,20 +431,20 @@ static bool keyboard(const char *title, char *text, size_t size, bool secret)
             for (int c = 0; c < 10; c++) {
                 int kx = x + 18 + c * (kw + gap), yy = ky + r * (kh + gap);
                 bool sel = r == row && c == col;
-                gfx_round(kx, yy, kw, kh, 8, sel ? C_ACCENT : C_PANEL2);
+                gfx_round(kx, yy, kw, kh, 8, sel ? C_LABEL : C_PANEL2);
                 char s[2] = {keys[c], '\0'};
-                gfx_text(g_font.body, s, kx + kw / 2, yy + 9, sel ? 0xffffff : C_TEXT, 0, ALIGN_CENTER);
+                gfx_text(g_font.body, s, kx + kw / 2, yy + 9, sel ? C_LABEL_INK : C_TEXT, 0, ALIGN_CENTER);
             }
         }
         int sy = ky + 4 * (kh + gap);
         int sw[4] = {118, 238, 118, 118}, sx = x + 18;
         for (int c = 0; c < 4; c++) {
             bool sel = row == 4 && col == c;
-            Uint32 bg = sel ? C_ACCENT : (c == 3 ? C_ACCENT_DIM : C_PANEL2);
+            Uint32 bg = sel ? C_LABEL : (c == 3 ? C_ACCENT : C_PANEL2);
             if (c == 0 && shift && !sel)
                 bg = C_FAINT;
             gfx_round(sx, sy, sw[c], kh, 8, bg);
-            gfx_text(g_font.small, kb_keys[c], sx + sw[c] / 2, sy + 11, C_TEXT, 0, ALIGN_CENTER);
+            gfx_text(g_font.small, kb_keys[c], sx + sw[c] / 2, sy + 11, sel ? C_LABEL_INK : C_TEXT, 0, ALIGN_CENTER);
             sx += sw[c] + gap;
         }
         int hx = x + 18, hy = y + h - 34;
@@ -940,8 +938,8 @@ static bool choose_folder(const char *slug, const char *name, char *out, size_t 
             int ry = y + 76 + i * 38;
             bool s = scroll + i == sel;
             if (s)
-                gfx_round(x + 16, ry, w - 40, 34, 8, C_ACCENT_DIM);
-            gfx_text(g_font.body, names[scroll + i], x + 30, ry + 6, s ? C_TEXT : C_DIM, w - 70, ALIGN_LEFT);
+                gfx_selRow(x + 16, ry, w - 40, 34);
+            gfx_text(g_font.body, names[scroll + i], x + 34, ry + 6, s ? C_LABEL_INK : C_DIM, w - 74, ALIGN_LEFT);
         }
         draw_scrollbar(x + w - 16, y + 76, rows * 38, scroll, rows, n);
         int hx = x + 24;
@@ -1552,14 +1550,14 @@ static void draw_local(void)
         char sz[32] = "folder";
         if (!g->dir)
             fmt_size(g->size, sz, sizeof(sz));
-        int sw = gfx_text(g_font.small, sz, LIST_X + LIST_W - 14, y + 12, sel ? C_DIM : C_FAINT, 0, ALIGN_RIGHT);
-        int tx = LIST_X + 16;
+        int sw = gfx_text(g_font.small, sz, LIST_X + LIST_W - 16, y + 12, sel ? C_LABEL_DIM : C_FAINT, 0, ALIGN_RIGHT);
+        int tx = LIST_X + 20;
         if (g->state != UP_NEW) {
-            Uint32 c = g->state == UP_FAILED ? C_RED : g->state == UP_DONE ? C_GREEN : C_ACCENT;
+            Uint32 c = g->state == UP_FAILED ? C_RED : g->state == UP_DONE ? (sel ? C_LABEL_GREEN : C_GREEN) : C_ACCENT;
             gfx_round(tx, y + 16, 8, 8, 4, c);
             tx += 16;
         }
-        gfx_text(g_font.body, g->name, tx, y + 9, sel ? C_TEXT : g->dir ? C_FAINT : C_DIM,
+        gfx_text(g_font.body, g->name, tx, y + 9, sel ? C_LABEL_INK : g->dir ? C_FAINT : C_DIM,
                  LIST_X + LIST_W - 26 - sw - tx, ALIGN_LEFT);
     }
     draw_scrollbar(LIST_X + LIST_W + 4, BODY_Y + 6, BODY_H - 12, lg_scroll, LIST_ROWS, lg_n);
@@ -1651,10 +1649,10 @@ static void draw_platforms(void)
     int n = plat_n + PLAT_ROW0;
     ensure_visible(plat_sel, &plat_scroll, LIST_ROWS, n);
     // the console icons of Onion's menu, when there are any: names in a column after them
-    int tx = LIST_X + 16;
+    int tx = LIST_X + 20;
     for (int i = 0; i < plat_n; i++)
         if (icons_get(plats[i].folder, ICON_SZ)) {
-            tx = LIST_X + 16 + ICON_SZ + 10;
+            tx = LIST_X + 20 + ICON_SZ + 10;
             break;
         }
     for (int i = 0; i < LIST_ROWS && plat_scroll + i < n; i++) {
@@ -1662,22 +1660,24 @@ static void draw_platforms(void)
         bool sel = idx == plat_sel;
         draw_row_bg(y, sel);
         if (idx == ROW_SEARCH) {
-            gfx_text(g_font.body, "Search all games...", LIST_X + 16, y + 9, sel ? C_TEXT : C_ACCENT, LIST_W - 32, ALIGN_LEFT);
+            gfx_text(g_font.body, "Search all games", LIST_X + 20, y + 9, sel ? C_LABEL_INK : C_ACCENT, LIST_W - 36, ALIGN_LEFT);
             continue;
         }
         if (idx == ROW_SAVES) {
-            gfx_text(g_font.body, "Sync saves", LIST_X + 16, y + 9, sel ? C_TEXT : C_ACCENT, LIST_W - 32, ALIGN_LEFT);
+            gfx_text(g_font.body, "Sync saves", LIST_X + 20, y + 9, sel ? C_LABEL_INK : C_ACCENT, LIST_W - 36, ALIGN_LEFT);
+            // the platforms below: a shelf of their own
+            gfx_fill(LIST_X + 20, y + ROW_H - 1, LIST_W - 40, 1, C_LINE);
             continue;
         }
         Platform *p = &plats[idx - PLAT_ROW0];
         char cnt[16];
         snprintf(cnt, sizeof(cnt), "%d", p->count);
-        int cw = gfx_text(g_font.small, p->missing ? "new" : cnt, LIST_X + LIST_W - 14, y + 12,
-                          p->missing ? C_YELLOW : C_DIM, 0, ALIGN_RIGHT);
+        int cw = gfx_text(g_font.small, p->missing ? "new" : cnt, LIST_X + LIST_W - 16, y + 12,
+                          sel ? C_LABEL_DIM : p->missing ? C_YELLOW : C_FAINT, 0, ALIGN_RIGHT);
         SDL_Surface *ic = icons_get(p->folder, ICON_SZ);
         if (ic)
-            gfx_blit(ic, LIST_X + 16 + (ICON_SZ - ic->w) / 2, y + (ROW_H - ic->h) / 2);
-        gfx_text(g_font.body, p->name, tx, y + 9, sel ? C_TEXT : p->folder[0] ? C_TEXT : C_DIM,
+            gfx_blit(ic, LIST_X + 20 + (ICON_SZ - ic->w) / 2, y + (ROW_H - ic->h) / 2);
+        gfx_text(g_font.body, p->name, tx, y + 9, sel ? C_LABEL_INK : p->folder[0] ? C_TEXT : C_DIM,
                  LIST_X + LIST_W - 24 - cw - tx, ALIGN_LEFT);
     }
     draw_scrollbar(LIST_X + LIST_W + 4, BODY_Y + 6, BODY_H - 12, plat_scroll, LIST_ROWS, n);
@@ -1735,7 +1735,7 @@ static void draw_platforms(void)
         snprintf(t, sizeof(t), "%d on this Miyoo", p->local);
         gfx_text(g_font.body, t, x + 16, ty + 26, p->local ? C_TEXT : C_FAINT, SIDE_W - 32, ALIGN_LEFT);
         ty += 66;
-        gfx_text(g_font.small, "SAVED TO", x + 16, ty, C_FAINT, 0, ALIGN_LEFT);
+        gfx_text(g_font.small, "Saved to", x + 16, ty, C_FAINT, 0, ALIGN_LEFT);
         if (p->folder[0]) {
             snprintf(t, sizeof(t), "Roms/%s", p->folder);
             gfx_text(g_font.body, t, x + 16, ty + 20, C_GREEN, SIDE_W - 32, ALIGN_LEFT);
@@ -1794,8 +1794,12 @@ static void draw_cover_box(const Rom *rom, int x, int y, int w, int h)
     gfx_round(x, y, w, h, 10, C_PANEL2);
     bool missing = false;
     if (!cover_draw(rom->id, x, y, w, h, &missing)) {
-        if (missing)
-            gfx_text(g_font.small, "No cover", x + w / 2, y + h / 2 - 8, C_FAINT, 0, ALIGN_CENTER);
+        if (missing) {
+            int cw = w / 3, ch = cw * 5 / 4, cx = x + (w - cw) / 2, cy = y + h / 2 - ch / 2 - 14;
+            gfx_cart(cx, cy, cw, ch, cw / 4, 6, C_LINE);
+            gfx_round(cx + cw / 6, cy + ch * 3 / 10, cw - cw / 3, ch * 3 / 5, 5, C_PANEL2);
+            gfx_text(g_font.small, "No cover", x + w / 2, cy + ch + 12, C_FAINT, 0, ALIGN_CENTER);
+        }
         else
             gfx_spinner(x + w / 2, y + h / 2, 12, SDL_GetTicks());
     }
@@ -1815,13 +1819,13 @@ static void draw_roms(void)
         draw_row_bg(y, sel);
         char sz[32];
         fmt_size(r->size, sz, sizeof(sz));
-        int sw = gfx_text(g_font.small, sz, LIST_X + LIST_W - 14, y + 12, sel ? C_DIM : C_FAINT, 0, ALIGN_RIGHT);
-        int tx = LIST_X + 16;
+        int sw = gfx_text(g_font.small, sz, LIST_X + LIST_W - 16, y + 12, sel ? C_LABEL_DIM : C_FAINT, 0, ALIGN_RIGHT);
+        int tx = LIST_X + 20;
         if (rom_installed(r)) {
-            gfx_round(tx, y + 16, 8, 8, 4, C_GREEN);
+            gfx_round(tx, y + 16, 8, 8, 4, sel ? C_LABEL_GREEN : C_GREEN);
             tx += 16;
         }
-        gfx_text(g_font.body, r->name, tx, y + 9, sel ? C_TEXT : C_DIM, LIST_X + LIST_W - 26 - sw - tx, ALIGN_LEFT);
+        gfx_text(g_font.body, r->name, tx, y + 9, sel ? C_LABEL_INK : C_TEXT, LIST_X + LIST_W - 28 - sw - tx, ALIGN_LEFT);
     }
     draw_scrollbar(LIST_X + LIST_W + 4, BODY_Y + 6, BODY_H - 12, rom_scroll, LIST_ROWS, rom_n);
     if (rom_n == 0)
@@ -1883,7 +1887,7 @@ static int draw_detail(void)
         draw_meta("Folder", where, x, &y, w);
     }
     if (rom_installed(r)) {
-        gfx_round(x, y + 2, 92, 24, 12, 0x1f4d36);
+        gfx_round(x, y + 2, 92, 24, 12, 0x1c4a45);
         gfx_text(g_font.small, "Installed", x + 46, y + 5, C_GREEN, 0, ALIGN_CENTER);
         y += 34;
     }
@@ -2084,25 +2088,45 @@ static const char *settings_help[SET_COUNT] = {
 
 static int set_sel = 0;
 
+// The settings' groups: a gap after the last row of each
+static bool settings_groupEnd(int i)
+{
+    return i == SET_TLS || i == SET_PLATS || i == SET_SYNC;
+}
+
 static void draw_settings(bool first_run)
 {
     gfx_fill(0, 0, SCR_W, SCR_H, C_BG);
     gfx_header(first_run ? "Welcome to RomM" : "Settings", "v" ROMM_VERSION);
-    int rows = SET_COUNT, row_h = 26, y0 = BODY_Y + 6;
-    for (int i = 0; i < rows; i++) {
-        int y = y0 + i * row_h;
+    int row_h = 29, y = BODY_Y + 4;
+    for (int i = 0; i < SET_COUNT; i++) {
         bool sel = i == set_sel;
         if (sel)
-            gfx_round(LIST_X, y + 1, SCR_W - 24, row_h - 2, 8, C_ACCENT_DIM);
+            gfx_selRow(LIST_X, y + 1, LIST_W, row_h - 2);
         char v[CFG_STR];
         settings_value(i, v, sizeof(v));
-        int vw = gfx_text(g_font.small, v, SCR_W - 28, y + 5,
-                          i == SET_PAIR && g_cfg.device_id[0] ? C_GREEN : C_DIM, 230, ALIGN_RIGHT);
-        gfx_text(g_font.body, settings_label[i], LIST_X + 16, y + 2, sel ? C_TEXT : C_DIM, SCR_W - 70 - vw, ALIGN_LEFT);
+        Uint32 vc = sel ? C_LABEL_DIM : i == SET_PAIR && g_cfg.device_id[0] ? C_GREEN : C_FAINT;
+        int vw = gfx_text(g_font.small, v, LIST_X + LIST_W - 16, y + 6, vc, 120, ALIGN_RIGHT);
+        gfx_text(g_font.body, settings_label[i], LIST_X + 20, y + 3, sel ? C_LABEL_INK : C_TEXT,
+                 LIST_W - 48 - vw, ALIGN_LEFT);
+        y += row_h + (settings_groupEnd(i) ? 10 : 0);
     }
-    int hy = y0 + rows * row_h + 6;
-    gfx_fill(LIST_X, hy, SCR_W - 24, 1, C_LINE);
-    gfx_wrap(g_font.small, settings_help[set_sel], LIST_X + 4, hy + 8, SCR_W - 32, 19, 0, 3, C_DIM);
+
+    // side panel: the selected setting, its whole value and what it does
+    int x = SIDE_X, py = BODY_Y + 12, ph = BODY_H - 24;
+    gfx_round(x, py, SIDE_W, ph, 12, C_PANEL);
+    int lines = gfx_wrap(g_font.title, settings_label[set_sel], x + 16, py + 16, SIDE_W - 32, 30, 0, 3, C_TEXT);
+    int ty = py + 24 + (lines > 3 ? 3 : lines) * 30;
+    char v[CFG_STR];
+    settings_value(set_sel, v, sizeof(v));
+    if (set_sel == SET_URL && g_cfg.url[0])
+        snprintf(v, sizeof(v), "%s", g_cfg.url);
+    if (v[0]) {
+        int vl = gfx_wrap(g_font.body, v, x + 16, ty, SIDE_W - 32, 22, 0, 2, set_sel == SET_PAIR ? C_GREEN : C_ACCENT);
+        ty += (vl > 2 ? 2 : vl) * 22 + 14;
+    }
+    gfx_wrap(g_font.small, settings_help[set_sel], x + 16, ty, SIDE_W - 32, 19, 0, (py + ph - 12 - ty) / 19, C_DIM);
+
     const char *hints[] = {"A", "Select", "B", first_run ? "Exit" : "Back"};
     gfx_footer(hints, 2);
     gfx_flip();
