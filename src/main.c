@@ -700,12 +700,9 @@ static void parse_rom(const cJSON *r, Rom *rom)
     rom->size = (int64_t)jnum(r, "fs_size_bytes");
     rom->multi = jbool(r, "has_multiple_files");
     rom->file_count = cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(r, "files"));
-    // the small cover is enough for the screen (and Onion's box art), and
-    // quicker to fetch and to decode; the large one if it fails
-    const char *small = jstr(r, "path_cover_small"), *large = jstr(r, "path_cover_large");
-    snprintf(rom->cover, sizeof(rom->cover), "%s", small[0] ? small : large);
-    snprintf(rom->cover_big, sizeof(rom->cover_big), "%s", small[0] && strcmp(small, large) ? large : "");
-    snprintf(rom->url_cover, sizeof(rom->url_cover), "%s", jstr(r, "url_cover"));
+    // RomM's small cover (it makes it of the large one when it scans): enough
+    // for the screen and Onion's box art, quick to fetch and to decode
+    snprintf(rom->cover, sizeof(rom->cover), "%s", jstr(r, "path_cover_small"));
     jjoin(cJSON_GetObjectItemCaseSensitive(r, "regions"), rom->regions, sizeof(rom->regions), 4);
     const cJSON *meta = cJSON_GetObjectItemCaseSensitive(r, "metadatum");
     if (cJSON_IsObject(meta)) {

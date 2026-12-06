@@ -19,9 +19,16 @@ $RUN browse "DDDADXAM" token
 check browse "game downloaded into Roms/GBA" "test -s '$O/browse/Roms/GBA/Fusion (USA).gba'"
 check browse "box art saved to Imgs" "test -s '$O/browse/Roms/GBA/Imgs/Fusion (USA).png'"
 check browse "small covers fetched (path with ?ts= and a space)" "grep -q 'cover/small.png?ts=2026-12-05%2015' $O/browse/server.log"
-check browse "large cover when the small one fails" "grep -q 'COVER /assets/romm/resources/roms/1/cover/big.png' $O/browse/server.log"
+check browse "only RomM's small cover asked for, nothing else when it fails" "grep -q 'COVER /assets/romm/resources/roms/1/cover/small.png' $O/browse/server.log && ! grep -q 'cover/big' $O/browse/server.log"
 check browse "covers of the next games fetched ahead" "grep -q 'COVER /assets/romm/resources/roms/1/' $O/browse/server.log"
 check browse "one connection kept for the covers" "test \$(grep -c '^mock: COVER' $O/browse/server.log) -ge 3 && test \$(grep '^mock: COVER' $O/browse/server.log | sed 's/.*port=//' | sort -u | wc -l) -eq 1"
+
+# Scrolled on while a cover is slow to come: the next one fetched at once,
+# not after it
+MOCK_SLOW_COVER=1 $RUN slowcover "DDDADwwwM" token
+L=$O/slowcover/server.log
+check slowcover "slow cover given way when scrolled past" "grep -q 'cover 1: given way' $O/slowcover/app.log"
+check slowcover "next cover fetched before the slow one is done" "grep -n -e 'COVER /assets/romm/resources/roms/2/' -e 'COVER-DONE 1' $L | head -1 | grep -q 'roms/2/'"
 
 # A game of several files: zipped by RomM, unpacked into a folder
 $RUN multi "UUAXAM" token

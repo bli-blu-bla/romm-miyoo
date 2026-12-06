@@ -43,9 +43,7 @@ typedef struct {
     int64_t size;
     bool multi;
     int file_count;
-    char cover[512];     // path_cover_small, or _large without one (on the server)
-    char cover_big[512]; // path_cover_large: when the small one cannot be had
-    char url_cover[512]; // the metadata provider's own picture
+    char cover[512];     // path_cover_small (on the server)
     char regions[96];
     char genres[160];
     char companies[160];

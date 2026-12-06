@@ -1,8 +1,9 @@
 // Covers: one worker thread downloads the cover of the ROM asked for last
 // to the app's cache folder, decodes and scales it, then those of the games
 // around it. The main thread only draws what is ready; scrolling never
-// waits for the network. The worker keeps one connection open: no TCP and
-// TLS setup for each cover.
+// waits for the network. Whatever the worker has in hand gives way as soon
+// as another cover is asked for: scrolled past, it is not finished first.
+// The worker keeps one connection open: no TCP and TLS setup for each cover.
 #include <dirent.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -17,7 +18,6 @@
 #include "romm.h"
 
 #define SLOTS 32
-#define NURL 3     // small cover, large cover, the metadata provider's
 #define PREFETCH 6 // games around the selected one
 
 typedef struct {
@@ -29,7 +29,7 @@ typedef struct {
 
 typedef struct {
     int id; // 0: none
-    char url[NURL][600];
+    char url[600]; // RomM's small cover
 } Job;
 
 static pthread_t th;
@@ -102,25 +102,32 @@ static SDL_Surface *load_scaled(const char *file)
     return s;
 }
 
-// A cover fetched ahead gives way as soon as one is asked for
-static bool ahead_cb(void *ud, int64_t now, int64_t total)
+// Another cover asked for (the one in hand is taken off `want`), or the
+// app closing: the worker's job gives way
+static bool newer_wanted(void)
+{
+    return __atomic_load_n(&want.id, __ATOMIC_RELAXED) != 0 || __atomic_load_n(&quitting, __ATOMIC_RELAXED);
+}
+
+static bool keep_going(void *ud, int64_t now, int64_t total)
 {
     (void)ud;
     (void)now;
     (void)total;
-    return __atomic_load_n(&want.id, __ATOMIC_RELAXED) == 0;
+    return !newer_wanted();
 }
 
 // 1 fetched, 0 failed, -1 given way
-static int fetch(NetConn *c, const char *url, const char *file, bool ahead)
+static int fetch(NetConn *c, const char *url, const char *file, bool may_give_way)
 {
     if (!url[0])
         return 0;
     char err[128] = "";
-    long code = net_downloadOn(c, url, file, 8 * 1024 * 1024, ahead ? ahead_cb : NULL, NULL, err, sizeof(err));
+    long code = net_downloadOn(c, url, file, 8 * 1024 * 1024, may_give_way ? keep_going : NULL, NULL, err,
+                               sizeof(err));
     if (code >= 200 && code < 300)
         return 1;
-    if (ahead && !strcmp(err, "Cancelled"))
+    if (may_give_way && !strcmp(err, "Cancelled"))
         return -1;
     fprintf(stderr, "cover %s: %s\n", url, err);
     return 0;
@@ -139,16 +146,13 @@ static void server_url(const char *path, char *out, size_t size)
         snprintf(out, size, "/assets/romm/resources/%s", path[0] == '/' ? path + 1 : path);
 }
 
-// The places to try, in order; false when there are none
+// Where the cover is; false when RomM has none
 static bool job_of(const Rom *rom, Job *j)
 {
     memset(j, 0, sizeof(*j));
     j->id = rom->id;
-    server_url(rom->cover, j->url[0], sizeof(j->url[0]));
-    server_url(rom->cover_big, j->url[1], sizeof(j->url[1]));
-    // IGDB's links can start with "//"
-    snprintf(j->url[2], sizeof(j->url[2]), "%s%s", !strncmp(rom->url_cover, "//", 2) ? "https:" : "", rom->url_cover);
-    return j->url[0][0] || j->url[1][0] || j->url[2][0];
+    server_url(rom->cover, j->url, sizeof(j->url));
+    return j->url[0] != '\0';
 }
 
 static void *worker(void *arg)
@@ -184,17 +188,22 @@ static void *worker(void *arg)
         SDL_Surface *s = NULL;
         bool gave_way = false;
         struct stat st;
-        if (stat(file, &st) == 0 && st.st_size > 0)
-            s = load_scaled(file);
-        for (int i = 0; !s && !gave_way && i < NURL; i++) {
-            int r = fetch(conn, job.url[i], file, ahead);
-            if (r > 0)
-                s = load_scaled(file); // NULL: a format stb cannot read (WebP)
+        bool cached = stat(file, &st) == 0 && st.st_size > 0;
+        if (!cached) {
+            int r = fetch(conn, job.url, file, true);
+            cached = r > 0;
             gave_way = r < 0;
         }
-        if (!s)
-            unlink(file);
-        if (!gave_way) // given way: fetched again when wanted
+        // decoding takes a while on the console: not for one scrolled past
+        // (its file stays in the cache for when it is wanted again)
+        if (cached && !gave_way && !(gave_way = newer_wanted())) {
+            s = load_scaled(file); // NULL: a format stb cannot read (WebP)
+            if (!s)
+                unlink(file);
+        }
+        if (gave_way) // asked for again when wanted
+            fprintf(stderr, "cover %d: given way\n", job.id);
+        else
             store(job.id, s, s == NULL);
         pthread_mutex_lock(&mx);
         busy_id = 0;
@@ -238,11 +247,7 @@ bool cover_fetchNow(const Rom *rom)
     if (cover_file(rom->id, file, sizeof(file)))
         return true;
     Job j;
-    job_of(rom, &j);
-    for (int i = 0; i < NURL; i++)
-        if (fetch(NULL, j.url[i], file, false) > 0)
-            return true;
-    return false;
+    return job_of(rom, &j) && fetch(NULL, j.url, file, false) > 0;
 }
 
 void cover_request(const Rom *rom)

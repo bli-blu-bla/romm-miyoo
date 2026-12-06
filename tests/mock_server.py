@@ -215,7 +215,13 @@ class H(BaseHTTPRequestHandler):
             rid = int(u.path.split("/")[5])
             sys.stderr.write("mock: COVER %s port=%d\n" % (u.path, self.client_address[1]))
             if rid == 3: return self.send(404, b"", "text/plain")
-            if rid == 1 and "/small" in u.path: return self.send(404, b"", "text/plain") # the large one then
+            # MOCK_SLOW_COVER=<id>: that cover takes 4 s (a slow server or Wi-Fi)
+            if str(rid) == os.environ.get("MOCK_SLOW_COVER"):
+                time.sleep(4)
+                sys.stderr.write("mock: COVER-DONE %d\n" % rid)
+                try: return self.send(200, png(264, 352, rid), "image/png")
+                except OSError: return
+            if rid == 1: return self.send(404, b"", "text/plain") # none: no other place tried
             return self.send(200, png(264, 352, rid), "image/png")
         if not self.authed(): return self.send(401, dict(detail="Not authenticated"))
         if u.path == "/api/roms/by-hash" or (u.path == "/api/roms" and "search_term" in q) or (u.path.startswith("/api/roms/") and u.path.count("/") == 3):
