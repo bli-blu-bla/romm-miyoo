@@ -83,7 +83,7 @@ L=$O/cached/server.log
 check cached "platforms from the cache" "! grep -q 'GET /api/platforms' $L && test -s '$O/cached/Roms/GBA/Fusion (USA).gba'"
 check cached "heartbeat from the cache, games sent still asked for" "! grep -q '/api/heartbeat' $L && grep -q 'installs/claim' $L"
 check cached "capabilities not declared again" "! grep -q 'REPORT /api/devices/dev-42 ' $L"
-check device "answers kept in cache.json" "grep -q '\"platforms\"' $O/device/home/cache.json && grep -q '\"capabilities\":{\"time\":[0-9]*,\"value\":\"dev-42\"}' $O/device/home/cache.json"
+check device "answers kept in cache.json" "grep -q '\"platforms_all\"' $O/device/home/cache.json && grep -q '\"capabilities\":{\"time\":[0-9]*,\"value\":\"dev-42\"}' $O/device/home/cache.json"
 
 # Games only on the Miyoo: SELECT on Game Boy Advance, X uploads them all
 $RUN upload "DDDEXAAM" upload
@@ -96,6 +96,15 @@ check upload "folder game not uploaded" "! grep -q 'UPLOAD-START.*Multi' $L"
 check upload "platform scanned afterwards" "grep -q 'SCAN {\"type\": \"quick\", \"platforms\": \[1\]}' $L"
 check upload "RomM's games of the platform kept" "grep -q '^since	2026-12-01T10:00:00' $O/upload/home/cache/names-1.txt && grep -q '^2	Fusion (USA).gba	Fusion (USA)' $O/upload/home/cache/names-1.txt"
 check upload "progress of upload all shown" "grep -q 'upload: 1 found in RomM under another name' $O/upload/app.log"
+
+# A platform without games in RomM, with games on the Miyoo: listed, A opens them to upload
+$RUN n64 "UUUAXAAM" n64
+check n64 "platform with games only here listed" "grep -q 'platforms: 25 shown (1 only on the Miyoo), 0 without games here hidden' $O/n64/app.log"
+check n64 "its games uploaded to it" "grep -q 'UPLOAD-START .* platform=5 name=Mario Homebrew.z64' $O/n64/server.log"
+# Setting: platforms without games on the Miyoo hidden
+$RUN hide "SDDDDDDABM" hide
+check hide "only platforms with games here shown" "grep -q 'platforms: 1 shown (0 only on the Miyoo), 23 without games here hidden' $O/hide/app.log"
+check hide "shown again by the setting, saved" "grep -q 'platforms: 24 shown (0 only on the Miyoo), 0 without games here hidden' $O/hide/app.log && grep -q '^hide_platforms=0' $O/hide/home/romm.cfg"
 
 # Opened again: only what changed in RomM asked for (a game renamed, one added)
 MOCK_CHANGED=1 $RUN upkept "DDDEM" upkept

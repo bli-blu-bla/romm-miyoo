@@ -548,10 +548,29 @@ static int cmp_plat(const void *a, const void *b)
 }
 
 // The platforms, from the cache when not a day old (fresh: from RomM)
+// The games in Roms/<folder> (files and game folders), 0 without one
+static int local_games(const char *folder)
+{
+    if (!folder[0])
+        return 0;
+    char dir[PATH_MAX];
+    snprintf(dir, sizeof(dir), "%s/%s", g_cfg.roms_root, folder);
+    DIR *d = opendir(dir);
+    if (!d)
+        return 0;
+    int n = 0;
+    struct dirent *e;
+    while ((e = readdir(d)))
+        n += !saves_notGame(e->d_name);
+    closedir(d);
+    return n;
+}
+
 static bool load_platforms(bool fresh)
 {
     cJSON *j = NULL;
-    char *kept = fresh ? NULL : cache_get("platforms", CACHE_DAY);
+    // all of RomM's platforms, also those without games: games on the Miyoo can go there
+    char *kept = fresh ? NULL : cache_get("platforms_all", CACHE_DAY);
     if (kept) {
         j = cJSON_Parse(kept);
         free(kept);
@@ -568,8 +587,6 @@ static bool load_platforms(bool fresh)
         static const char *const fields[] = {"custom_name", "display_name", "name", "slug", "fs_slug"};
         cJSON_ArrayForEach(p, j)
         {
-            if (jnum(p, "rom_count") <= 0)
-                continue;
             cJSON *o = cJSON_CreateObject();
             cJSON_AddNumberToObject(o, "id", jnum(p, "id"));
             cJSON_AddNumberToObject(o, "rom_count", jnum(p, "rom_count"));
@@ -579,20 +596,18 @@ static bool load_platforms(bool fresh)
         }
         char *text = cJSON_PrintUnformatted(keep);
         if (text)
-            cache_put("platforms", text);
+            cache_put("platforms_all", text);
         free(text);
         cJSON_Delete(j);
         j = keep;
     }
     plat_free();
-    int n = cJSON_GetArraySize(j);
+    int n = cJSON_GetArraySize(j), only_here = 0, hidden = 0;
     plats = calloc(n > 0 ? n : 1, sizeof(Platform));
     const cJSON *p;
     cJSON_ArrayForEach(p, j)
     {
         int count = (int)jnum(p, "rom_count");
-        if (count <= 0)
-            continue;
         Platform *pl = &plats[plat_n++];
         pl->id = (int)jnum(p, "id");
         pl->count = count;
@@ -606,8 +621,18 @@ static bool load_platforms(bool fresh)
         snprintf(pl->fs_slug, sizeof(pl->fs_slug), "%s", jstr(p, "fs_slug"));
         if (!platmap_folder(pl->slug, pl->fs_slug, pl->folder, sizeof(pl->folder)))
             pl->folder[0] = '\0';
+        pl->local = local_games(pl->folder);
+        // shown: with games on the Miyoo (to upload), or in RomM unless hidden
+        if (pl->local == 0 && (count <= 0 || g_cfg.hide_platforms)) {
+            hidden += count > 0;
+            plat_n--;
+        }
+        else
+            only_here += count <= 0;
     }
     cJSON_Delete(j);
+    fprintf(stderr, "platforms: %d shown (%d only on the Miyoo), %d without games here hidden\n", plat_n,
+            only_here, hidden);
     qsort(plats, plat_n, sizeof(Platform), cmp_plat);
     if (plat_sel >= plat_n + PLAT_ROW0)
         plat_sel = 0;
@@ -1602,9 +1627,14 @@ static void draw_platforms(void)
         int lines = gfx_wrap(g_font.title, p->name, x + 16, y + 16, SIDE_W - 32, 30, 0, 3, C_TEXT);
         int ty = y + 24 + (lines > 3 ? 3 : lines) * 30;
         char t[64];
-        snprintf(t, sizeof(t), "%d %s", p->count, p->count == 1 ? "game" : "games");
+        if (p->count > 0)
+            snprintf(t, sizeof(t), "%d %s in RomM", p->count, p->count == 1 ? "game" : "games");
+        else
+            snprintf(t, sizeof(t), "None in RomM yet");
         gfx_text(g_font.body, t, x + 16, ty, C_DIM, SIDE_W - 32, ALIGN_LEFT);
-        ty += 40;
+        snprintf(t, sizeof(t), "%d on this Miyoo", p->local);
+        gfx_text(g_font.body, t, x + 16, ty + 26, p->local ? C_TEXT : C_FAINT, SIDE_W - 32, ALIGN_LEFT);
+        ty += 66;
         gfx_text(g_font.small, "SAVED TO", x + 16, ty, C_FAINT, 0, ALIGN_LEFT);
         if (p->folder[0]) {
             snprintf(t, sizeof(t), "Roms/%s", p->folder);
@@ -1616,12 +1646,15 @@ static void draw_platforms(void)
         if (p->folder[0]) {
             int hy = y + BODY_H - 24 - 76;
             gfx_fill(x + 16, hy, SIDE_W - 32, 1, C_LINE);
-            gfx_wrap(g_font.small, "SELECT: its games only on this Miyoo, to upload to RomM.", x + 16, hy + 12,
-                     SIDE_W - 32, 19, 0, 3, C_DIM);
+            gfx_wrap(g_font.small, p->count > 0 ? "SELECT: its games only on this Miyoo, to upload to RomM."
+                                                : "A or SELECT: its games on this Miyoo, to upload to RomM.",
+                     x + 16, hy + 12, SIDE_W - 32, 19, 0, 3, C_DIM);
         }
     }
     if (plat_n == 0)
-        gfx_text(g_font.body, "No platforms with games on the server.", LIST_X + 16, BODY_Y + 60, C_DIM, LIST_W, ALIGN_LEFT);
+        gfx_text(g_font.body, g_cfg.hide_platforms ? "No platforms with games here (see settings)."
+                                                   : "No platforms with games on the server.",
+                 LIST_X + 16, BODY_Y + 60, C_DIM, LIST_W, ALIGN_LEFT);
 
     const char *hints[] = {"A", "Open", "Y", "Search", "START", "Settings", "MENU", "Exit"};
     gfx_footer(hints, 4);
@@ -1887,7 +1920,7 @@ static void sync_saves(bool automatic)
     message(r->failed ? "Saves partly synced" : "Saves synced", text, r->failed ? C_YELLOW : C_GREEN);
 }
 
-enum { SET_URL, SET_PAIR, SET_USER, SET_PASS, SET_TLS, SET_COVERS, SET_SYNC, SET_TEST, SET_CACHE, SET_LOGOUT, SET_UPDATE, SET_COUNT };
+enum { SET_URL, SET_PAIR, SET_USER, SET_PASS, SET_TLS, SET_COVERS, SET_PLATS, SET_SYNC, SET_TEST, SET_CACHE, SET_LOGOUT, SET_UPDATE, SET_COUNT };
 
 static void settings_value(int i, char *out, size_t size)
 {
@@ -1911,6 +1944,9 @@ static void settings_value(int i, char *out, size_t size)
     case SET_COVERS:
         snprintf(out, size, "%s", g_cfg.save_covers ? "On" : "Off");
         break;
+    case SET_PLATS:
+        snprintf(out, size, "%s", g_cfg.hide_platforms ? "Hidden" : "Shown");
+        break;
     case SET_SYNC:
         snprintf(out, size, "%s", g_cfg.sync_saves == SYNC_START ? "At start" : g_cfg.sync_saves == SYNC_MANUAL ? "Manual" : "Off");
         break;
@@ -1922,7 +1958,7 @@ static void settings_value(int i, char *out, size_t size)
 
 static const char *settings_label[SET_COUNT] = {
     "Server address", "Pair this device", "Username", "Password",
-    "Allow self-signed certificate", "Save covers to Imgs", "Sync saves", "Test connection",
+    "Allow self-signed certificate", "Save covers to Imgs", "Platforms without games here", "Sync saves", "Test connection",
     "Clear cache", "Log out", "Update app"};
 
 static const char *settings_help[SET_COUNT] = {
@@ -1932,6 +1968,7 @@ static const char *settings_help[SET_COUNT] = {
     "The password for the user name. Stored on the SD card in romm.cfg.",
     "For a server with its own (self-signed) HTTPS certificate. Leave off otherwise.",
     "Copy a game's cover into Roms/<console>/Imgs when it is downloaded, as its box art.",
+    "RomM's platforms with no games in their Roms folder on this Miyoo: shown or left out of the list. Platforms with games here are always shown, also without games in RomM (to upload them).",
     "Saves kept the same as in RomM. At start: each time the app opens, and by hand. Manual: only with \"Sync saves\" in the list. Off: left alone.",
     "Checks the address and the login.",
     "Deletes the covers and RomM's answers kept on the SD card (platforms and the like, kept a day). Loaded again when needed.",
@@ -1944,17 +1981,17 @@ static void draw_settings(bool first_run)
 {
     gfx_fill(0, 0, SCR_W, SCR_H, C_BG);
     gfx_header(first_run ? "Welcome to RomM" : "Settings", "v" ROMM_VERSION);
-    int rows = SET_COUNT, row_h = 29, y0 = BODY_Y + 6;
+    int rows = SET_COUNT, row_h = 26, y0 = BODY_Y + 6;
     for (int i = 0; i < rows; i++) {
         int y = y0 + i * row_h;
         bool sel = i == set_sel;
         if (sel)
-            gfx_round(LIST_X, y + 2, SCR_W - 24, row_h - 4, 8, C_ACCENT_DIM);
+            gfx_round(LIST_X, y + 1, SCR_W - 24, row_h - 2, 8, C_ACCENT_DIM);
         char v[CFG_STR];
         settings_value(i, v, sizeof(v));
-        int vw = gfx_text(g_font.small, v, SCR_W - 28, y + 7,
+        int vw = gfx_text(g_font.small, v, SCR_W - 28, y + 5,
                           i == SET_PAIR && g_cfg.device_id[0] ? C_GREEN : C_DIM, 230, ALIGN_RIGHT);
-        gfx_text(g_font.body, settings_label[i], LIST_X + 16, y + 3, sel ? C_TEXT : C_DIM, SCR_W - 70 - vw, ALIGN_LEFT);
+        gfx_text(g_font.body, settings_label[i], LIST_X + 16, y + 2, sel ? C_TEXT : C_DIM, SCR_W - 70 - vw, ALIGN_LEFT);
     }
     int hy = y0 + rows * row_h + 6;
     gfx_fill(LIST_X, hy, SCR_W - 24, 1, C_LINE);
@@ -2556,6 +2593,11 @@ static bool settings_action(void)
         g_cfg.save_covers = !g_cfg.save_covers;
         cfg_save();
         break;
+    case SET_PLATS:
+        g_cfg.hide_platforms = !g_cfg.hide_platforms;
+        cfg_save();
+        load_platforms(false); // the kept list, filtered again
+        break;
     case SET_SYNC:
         // Off -> At start -> Manual -> Off
         g_cfg.sync_saves = g_cfg.sync_saves == SYNC_OFF ? SYNC_START : g_cfg.sync_saves == SYNC_START ? SYNC_MANUAL : SYNC_OFF;
@@ -2710,6 +2752,13 @@ int main(void)
             else if (k == BTN_Y || (k == BTN_A && plat_sel == ROW_SEARCH)) {
                 if (search(0, NULL))
                     scr = SCR_ROMS;
+            }
+            else if (k == BTN_A && plat_sel >= PLAT_ROW0 && plat_sel - PLAT_ROW0 < plat_n &&
+                     plats[plat_sel - PLAT_ROW0].count <= 0) { // nothing in RomM: what can go there
+                if (open_local(&plats[plat_sel - PLAT_ROW0])) {
+                    local_back = SCR_PLATFORMS;
+                    scr = SCR_LOCAL;
+                }
             }
             else if (k == BTN_A && plat_sel >= PLAT_ROW0 && plat_sel - PLAT_ROW0 < plat_n) {
                 Platform *p = &plats[plat_sel - PLAT_ROW0];

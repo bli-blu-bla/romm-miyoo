@@ -115,6 +115,8 @@ void cfg_load(void)
                 copy(g_cfg.device_ident, val, sizeof(g_cfg.device_ident));
             else if (!strcmp(key, "rotate180"))
                 g_cfg.rotate180 = atoi(val) != 0;
+            else if (!strcmp(key, "hide_platforms"))
+                g_cfg.hide_platforms = atoi(val) != 0;
             else if (!strcmp(key, "save_covers"))
                 g_cfg.save_covers = atoi(val) != 0;
             else if (!strcmp(key, "save_sync")) { // not "sync_saves": that was on by default
@@ -145,6 +147,7 @@ bool cfg_save(void)
     fprintf(fp, "insecure=%d\n", g_cfg.insecure ? 1 : 0);
     fprintf(fp, "save_covers=%d\n", g_cfg.save_covers ? 1 : 0);
     fprintf(fp, "rotate180=%d\n", g_cfg.rotate180 ? 1 : 0);
+    fprintf(fp, "hide_platforms=%d\n", g_cfg.hide_platforms ? 1 : 0);
     fprintf(fp, "save_sync=%d\n", g_cfg.sync_saves);
     fprintf(fp, "device_id=%s\n", g_cfg.device_id);
     fprintf(fp, "device_ident=%s\n", g_cfg.device_ident);

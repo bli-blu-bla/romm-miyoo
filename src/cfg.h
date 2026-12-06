@@ -18,6 +18,7 @@ typedef struct {
     bool insecure;           // skip TLS certificate check (self-signed)
     bool save_covers;        // copy the cover to Roms/<SYS>/Imgs
     bool rotate180;          // turn the picture in software
+    bool hide_platforms;     // platforms without games on the Miyoo left out of the list
     int sync_saves;          // SYNC_OFF (default), SYNC_START: when the app opens and by hand, SYNC_MANUAL: by hand only
     char device_id[128];     // this console in RomM's devices
     char device_ident[64];   // our own id of the console, sent at pairing

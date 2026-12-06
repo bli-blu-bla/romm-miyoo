@@ -48,7 +48,14 @@ RomM's web page.
   older version of this app may not do either: pair it again.
 - Only single files: a game in a folder (multi-disc) is shown but not
   uploaded.
-- Only platforms RomM already has games of are listed.
+- Platforms RomM has no games of yet are listed too when their folder on
+  the Miyoo has games (shown with 0); **A** on one opens its games to upload.
+  RomM must know the platform (its folder in RomM's library).
+
+The list of platforms: Settings > **Platforms without games here** leaves
+out the platforms whose Roms folder on the Miyoo has no games (Onion makes
+an empty folder for most consoles) or shows them (the default, to download
+from them).
 
 ## Saves
 
@@ -135,7 +142,8 @@ hand: unzip its `RomM.zip` onto the SD card.
 
 - `romm.cfg`: settings (server, token or login, `insecure=1` for a
   self-signed HTTPS certificate, `save_sync=1` save sync at start,
-  `save_sync=2` by hand only, `0` off)
+  `save_sync=2` by hand only, `0` off, `hide_platforms=1` platforms without
+  games here left out)
 - `platforms.cfg`: folders chosen for platforms
 - `games.cfg`: which game in RomM each game on the SD card is (for saves)
 - `save-backup/`: saves and resume points replaced by a sync

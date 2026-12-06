@@ -27,6 +27,7 @@ typedef struct {
     char fs_slug[64];
     int count;
     char folder[64]; // Roms folder, "" when none known
+    int local;       // games in it on the Miyoo
 } Platform;
 
 typedef struct {
