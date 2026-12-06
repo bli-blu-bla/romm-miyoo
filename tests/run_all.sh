@@ -63,5 +63,35 @@ check saves "second sync: nothing left to do" "grep -q 'saves: ok=1 saves=5 up=0
 check saves "games learnt for the next time" "grep -q '^2	GBA	Fusion (USA).gba' $O/saves/home/games.cfg"
 check saves "ids of another server not used, the list noted for this one" "! grep -q 'rom=3 ' $O/saves/server.log && grep -q '^server	http://127.0.0.1:8080\$' $O/saves/home/games.cfg"
 
+# Save sync off by default (no save_sync in romm.cfg): not on start, nor by hand
+SAVE_SYNC= $RUN nosync "DAwM" saves
+check nosync "save sync off by default: RomM not asked" "! grep -q 'NEGOTIATE' $O/nosync/server.log && ! grep -q 'GET /api/saves' $O/nosync/server.log"
+check nosync "saves left alone" "test \"\$(cat '$O/nosync/Saves/CurrentProfile/saves/gpSP/Fusion (USA).srm')\" = fusion-local"
+
+# Save sync by hand only: not when the app opens, with "Sync saves" in the list
+SAVE_SYNC=2 $RUN manualstart "wM" saves
+check manualstart "manual save sync: RomM not asked on start" "! grep -q 'negotiate' $O/manualstart/server.log && ! grep -q 'GET /api/saves' $O/manualstart/server.log"
+SAVE_SYNC=2 $RUN manual "DAYwAM" saves
+check manual "manual save sync: synced with A on \"Sync saves\"" "grep -q 'UPLOAD rom=2 emulator=gpSP' $O/manual/server.log && grep -q 'saves: ok=1' $O/manual/app.log"
+
+# Kept answers: platforms, \"install on device\" and the capabilities not asked again
+$RUN cached "DDDADXAM" cached
+L=$O/cached/server.log
+check cached "platforms from the cache" "! grep -q 'GET /api/platforms' $L && test -s '$O/cached/Roms/GBA/Fusion (USA).gba'"
+check cached "heartbeat from the cache, games sent still asked for" "! grep -q '/api/heartbeat' $L && grep -q 'installs/claim' $L"
+check cached "capabilities not declared again" "! grep -q 'REPORT /api/devices/dev-42 ' $L"
+check device "answers kept in cache.json" "grep -q '\"platforms\"' $O/device/home/cache.json && grep -q '\"capabilities\":{\"time\":[0-9]*,\"value\":\"dev-42\"}' $O/device/home/cache.json"
+
+# Games only on the Miyoo: SELECT on Game Boy Advance, X uploads them all
+$RUN upload "DDDEXAAM" upload
+L=$O/upload/server.log
+check upload "game RomM has by name not offered" "! grep -q 'UPLOAD-START.*Fusion' $L"
+check upload "game RomM has by its MD5 not uploaded" "grep -q 'by-hash?md5_hash=$(printf minish | md5sum | cut -c1-32)' $L && ! grep -q 'UPLOAD-START.*minish' $L"
+check upload "big game in two chunks, put together whole" "grep -q 'name=My Hack.gba size=5000000 chunks=2' $L && grep -q \"UPLOAD-DONE platform=1 name=My Hack.gba size=5000000 md5=\$(md5sum < '$O/upload/Roms/GBA/My Hack.gba' | cut -c1-32)\" $L"
+check upload "name outside Latin-1 in the body, not the header" "grep -q 'name=Pokémon Hack.gba size=4 chunks=1 header-name=Pok_' $L"
+check upload "folder game not uploaded" "! grep -q 'UPLOAD-START.*Multi' $L"
+check upload "platform scanned afterwards" "grep -q 'SCAN {\"type\": \"quick\", \"platforms\": \[1\]}' $L"
+check upload "pairing asks for upload and scan rights" "grep -q 'roms.write.*tasks.run' $O/device/server.log"
+
 echo "$FAILS failed"
 [ $FAILS -eq 0 ]

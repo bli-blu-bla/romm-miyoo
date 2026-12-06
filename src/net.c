@@ -176,7 +176,8 @@ long net_postJson(const char *path, const char *json, bool auth, Buf *out, char 
     return finish(c, rc, h, err, errlen);
 }
 
-long net_sendJson(const char *method, const char *path, const char *json, Buf *out, char *err, size_t errlen)
+long net_sendJsonH(const char *method, const char *path, const char *json, const char *const *headers,
+                   long timeout, Buf *out, char *err, size_t errlen)
 {
     struct curl_slist *h = NULL;
     char url[2048];
@@ -185,13 +186,66 @@ long net_sendJson(const char *method, const char *path, const char *json, Buf *o
     if (!c)
         return 0;
     h = curl_slist_append(h, "Content-Type: application/json");
+    for (int i = 0; headers && headers[i]; i++)
+        h = curl_slist_append(h, headers[i]);
     curl_easy_setopt(c, CURLOPT_HTTPHEADER, h);
     curl_easy_setopt(c, CURLOPT_CUSTOMREQUEST, method);
     curl_easy_setopt(c, CURLOPT_POSTFIELDS, json ? json : "");
     curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, to_buf);
     curl_easy_setopt(c, CURLOPT_WRITEDATA, out);
-    curl_easy_setopt(c, CURLOPT_TIMEOUT, 20L);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT, timeout);
     CURLcode rc = curl_easy_perform(c);
+    return finish(c, rc, h, err, errlen);
+}
+
+long net_sendJson(const char *method, const char *path, const char *json, Buf *out, char *err, size_t errlen)
+{
+    return net_sendJsonH(method, path, json, NULL, 20L, out, err, errlen);
+}
+
+typedef struct {
+    net_progress_cb cb;
+    void *ud;
+} Up;
+
+static int up_xfer(void *ud, curl_off_t dt, curl_off_t dn, curl_off_t total, curl_off_t now)
+{
+    (void)dt;
+    (void)dn;
+    Up *u = ud;
+    return u->cb && !u->cb(u->ud, (int64_t)now, (int64_t)total) ? 1 : 0;
+}
+
+long net_putBytes(const char *path, const void *data, size_t len, const char *const *headers,
+                  net_progress_cb cb, void *ud, Buf *out, char *err, size_t errlen)
+{
+    struct curl_slist *h = NULL;
+    char url[2048];
+    memset(out, 0, sizeof(*out));
+    CURL *c = easy(path, &h, url, sizeof(url));
+    if (!c)
+        return 0;
+    h = curl_slist_append(h, "Content-Type: application/octet-stream");
+    h = curl_slist_append(h, "Expect:"); // no waiting for "100 Continue"
+    for (int i = 0; headers && headers[i]; i++)
+        h = curl_slist_append(h, headers[i]);
+    Up u = {.cb = cb, .ud = ud};
+    curl_easy_setopt(c, CURLOPT_HTTPHEADER, h);
+    curl_easy_setopt(c, CURLOPT_CUSTOMREQUEST, "PUT");
+    curl_easy_setopt(c, CURLOPT_POSTFIELDS, data);
+    curl_easy_setopt(c, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)len);
+    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, to_buf);
+    curl_easy_setopt(c, CURLOPT_WRITEDATA, out);
+    curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, up_xfer);
+    curl_easy_setopt(c, CURLOPT_XFERINFODATA, &u);
+    curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 512L);
+    curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 30L);
+    CURLcode rc = curl_easy_perform(c);
+    if (rc == CURLE_ABORTED_BY_CALLBACK && err) {
+        snprintf(err, errlen, "Cancelled");
+        err = NULL;
+    }
     return finish(c, rc, h, err, errlen);
 }
 

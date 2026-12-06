@@ -27,6 +27,12 @@ long net_get(const char *path, Buf *out, char *err, size_t errlen);
 long net_postJson(const char *path, const char *json, bool auth, Buf *out, char *err, size_t errlen);
 // POST, PUT, ... with a JSON body ("" for none), with the login
 long net_sendJson(const char *method, const char *path, const char *json, Buf *out, char *err, size_t errlen);
+// The same with extra "Name: value" headers (NULL-terminated) and a time limit
+long net_sendJsonH(const char *method, const char *path, const char *json, const char *const *headers,
+                   long timeout, Buf *out, char *err, size_t errlen);
+// PUT raw bytes; cb gets the bytes of this request sent so far (false cancels)
+long net_putBytes(const char *path, const void *data, size_t len, const char *const *headers,
+                  net_progress_cb cb, void *ud, Buf *out, char *err, size_t errlen);
 // Streams to dest + ".part", renamed to dest when complete.
 long net_download(const char *path, const char *dest, size_t max_bytes,
                   net_progress_cb cb, void *ud, char *err, size_t errlen);

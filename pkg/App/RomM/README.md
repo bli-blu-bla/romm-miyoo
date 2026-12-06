@@ -2,8 +2,8 @@
 
 Browse your [RomM](https://github.com/rommapp/romm) server on the Miyoo Mini
 Plus with covers and descriptions, search for games, and download them
-straight into `Roms/`, and keep your in-game saves the same as RomM's.
-Needs WiFi.
+straight into `Roms/`, upload the games only on the Miyoo to RomM, and keep
+your in-game saves the same as RomM's. Needs WiFi.
 
 ## First start
 
@@ -31,12 +31,36 @@ The panel beside "Search all games..." shows the state: *Ready for games*,
 
 Sending must be enabled on the server (RomM's device install setting).
 
+## Uploading games to RomM
+
+Press **SELECT** on a platform (or in its game list): the games in its
+folder on the Miyoo that RomM does not have are listed (compared by file
+name). **A** uploads the selected one, **X** all of them. Before a game is
+uploaded, RomM is asked whether it has the same file under another name
+(MD5, for files up to 64 MB); then it is not uploaded again.
+
+After the upload the app asks RomM to scan the platform, and the games show
+up in RomM a moment later. If RomM does not allow it, scan the platform in
+RomM's web page.
+
+- Your RomM user must be allowed to edit the library (upload games), and
+  starting the scan needs the right to run tasks. A device paired with an
+  older version of this app may not do either: pair it again.
+- Only single files: a game in a folder (multi-disc) is shown but not
+  uploaded.
+- Only platforms RomM already has games of are listed.
+
 ## Saves
 
-The in-game saves of your games (RetroArch's `.srm` files in
-`Saves/CurrentProfile/saves/<core>/`) are synced with RomM each time the app
-opens, and with **Sync saves** in the list (A). Only while the app is open:
-nothing runs in the background.
+Off by default: choose it in **Settings > Sync saves** (A switches
+Off > At start > Manual). The in-game saves of your games (RetroArch's `.srm`
+files in `Saves/CurrentProfile/saves/<core>/`) are then synced with RomM:
+
+- **At start**: each time the app opens, and with **Sync saves** in the list (A).
+- **Manual**: only with **Sync saves** in the list (A).
+- **Off**: saves are not touched at all.
+
+Only while the app is open: nothing runs in the background.
 
 - A save that changed on the Miyoo is sent to RomM; one that changed in
   RomM (played elsewhere) is taken from it. RomM keeps them in its
@@ -60,7 +84,6 @@ nothing runs in the background.
 
 Pairing must allow writing saves: a device paired with an older version of
 this app is refused, so pair it again (Settings > Pair this device).
-**Settings > Sync saves when opened** turns the sync on start off.
 
 ## Buttons
 
@@ -73,6 +96,10 @@ this app is refused, so pair it again (Settings > Pair this device).
 |            | MENU         | exit                                        |
 | games      | A            | details                                     |
 |            | X            | download                                    |
+|            | SELECT       | games only on the Miyoo (upload)            |
+| platforms  | SELECT       | games only on the Miyoo (upload)            |
+| only on the Miyoo | A     | upload                                      |
+|            | X            | upload all                                  |
 | details    | A            | download                                    |
 |            | up / down    | scroll the description                      |
 |            | left / right | previous / next game                        |
@@ -96,9 +123,14 @@ saved as its box art in `Roms/<folder>/Imgs` (Settings > Save covers to Imgs).
 ## Files
 
 - `romm.cfg`: settings (server, token or login, `insecure=1` for a
-  self-signed HTTPS certificate)
+  self-signed HTTPS certificate, `save_sync=1` save sync at start,
+  `save_sync=2` by hand only, `0` off)
 - `platforms.cfg`: folders chosen for platforms
 - `games.cfg`: which game in RomM each game on the SD card is (for saves)
 - `save-backup/`: saves and resume points replaced by a sync
-- `cache/`: covers already downloaded (Settings > Clear cover cache)
+- `cache/`: covers already downloaded (Settings > Clear cache)
+- `cache.json`: RomM's answers kept between starts, for this server and user:
+  the platforms and whether games can be sent to devices (a day each), and
+  that this device's abilities were declared. Settings > Clear cache empties
+  it; a changed setting asks RomM again.
 - `log.txt`: messages of the last run

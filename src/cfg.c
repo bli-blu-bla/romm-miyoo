@@ -82,7 +82,7 @@ void cfg_load(void)
     memset(&g_cfg, 0, sizeof(g_cfg));
     copy(g_cfg.roms_root, "/mnt/SDCARD/Roms", CFG_STR);
     g_cfg.save_covers = true;
-    g_cfg.sync_saves = true;
+    g_cfg.sync_saves = SYNC_OFF; // turned on in the settings
 
     char p[CFG_STR + 32], line[CFG_STR + 64];
     path(p, sizeof(p), "romm.cfg");
@@ -117,8 +117,10 @@ void cfg_load(void)
                 g_cfg.rotate180 = atoi(val) != 0;
             else if (!strcmp(key, "save_covers"))
                 g_cfg.save_covers = atoi(val) != 0;
-            else if (!strcmp(key, "sync_saves"))
-                g_cfg.sync_saves = atoi(val) != 0;
+            else if (!strcmp(key, "save_sync")) { // not "sync_saves": that was on by default
+                int m = atoi(val);
+                g_cfg.sync_saves = m == SYNC_START || m == SYNC_MANUAL ? m : SYNC_OFF;
+            }
         }
         fclose(fp);
     }
@@ -143,7 +145,7 @@ bool cfg_save(void)
     fprintf(fp, "insecure=%d\n", g_cfg.insecure ? 1 : 0);
     fprintf(fp, "save_covers=%d\n", g_cfg.save_covers ? 1 : 0);
     fprintf(fp, "rotate180=%d\n", g_cfg.rotate180 ? 1 : 0);
-    fprintf(fp, "sync_saves=%d\n", g_cfg.sync_saves ? 1 : 0);
+    fprintf(fp, "save_sync=%d\n", g_cfg.sync_saves);
     fprintf(fp, "device_id=%s\n", g_cfg.device_id);
     fprintf(fp, "device_ident=%s\n", g_cfg.device_ident);
     fflush(fp);

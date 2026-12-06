@@ -38,6 +38,7 @@ ROMS = [
     rom(6, 3, "Final Fantasy VII", "Final Fantasy VII (Europe)", 2*1024*1024, "Three discs.", ["RPG"], 1997, ["Europe"], multi=True),
     rom(7, 4, "Road Rash", "Road Rash (USA).iso", 1024*1024, "Bikes.", ["Racing"], 1994, ["USA"]),
 ]
+ROMS[0]["md5_hash"] = hashlib.md5(b"minish").hexdigest()  # on the card as another file
 ROMS[4]["md5_hash"] = hashlib.md5(b"chrono").hexdigest()  # found by its file, named otherwise on the card
 # Saves in RomM (MOCK_SAVES=1): save id -> dict; what each device last synced
 SAVES = {}
@@ -47,6 +48,7 @@ if os.environ.get("MOCK_SAVES") == "1":
         SAVES[sid] = dict(id=sid, rom_id=rid, slot="autosave", emulator=emu, data=data, content_hash=hashlib.md5(data).hexdigest(),
                           file_name="save [2026-12-01].srm", updated_at="2026-12-01T10:00:00Z")
 SESSION = [0]
+UPLOADS = {}  # upload id -> platform, name, size, chunks, parts
 
 def negotiate(body):
     dev = body.get("device_id"); ops = []; seen = set()
@@ -110,6 +112,28 @@ class H(BaseHTTPRequestHandler):
             SYNCED[(dev, sid)] = h
             return self.send(201, dict(id=sid))
         body = json.loads(raw or b"{}")
+        if u.path.startswith("/api/roms/upload/") or u.path == "/api/tasks/scan":
+            if not self.authed(): return self.send(401, dict(detail="Not authenticated"))
+        if u.path == "/api/roms/upload/start":
+            h = self.headers; name = body.get("filename") or h["x-upload-filename"]
+            if any(r["fs_name"] == name for r in ROMS): return self.send(400, dict(detail="File %s already exists" % name))
+            uid = "up-%d" % (len(UPLOADS) + 1)
+            UPLOADS[uid] = dict(platform=int(h["x-upload-platform"]), name=name, size=int(h["x-upload-total-size"]), chunks=int(h["x-upload-total-chunks"]), parts={})
+            sys.stderr.write("mock: UPLOAD-START %s platform=%s name=%s size=%s chunks=%s header-name=%s\n" % (uid, h["x-upload-platform"], name, h["x-upload-total-size"], h["x-upload-total-chunks"], h["x-upload-filename"]))
+            return self.send(201, dict(upload_id=uid))
+        if u.path.startswith("/api/roms/upload/") and u.path.endswith("/complete"):
+            up = UPLOADS[u.path.split("/")[4]]
+            if len(up["parts"]) != up["chunks"]: return self.send(400, dict(detail="Missing chunks"))
+            data = b"".join(up["parts"][i] for i in range(up["chunks"]))
+            if len(data) != up["size"]: return self.send(400, dict(detail="Assembled file size mismatch"))
+            sys.stderr.write("mock: UPLOAD-DONE platform=%d name=%s size=%d md5=%s\n" % (up["platform"], up["name"], len(data), hashlib.md5(data).hexdigest()))
+            return self.send(201, b"", "text/plain")
+        if u.path.startswith("/api/roms/upload/") and u.path.endswith("/cancel"):
+            sys.stderr.write("mock: UPLOAD-CANCEL %s\n" % u.path)
+            return self.send(204, b"", "text/plain")
+        if u.path == "/api/tasks/scan":
+            sys.stderr.write("mock: SCAN " + json.dumps(body) + "\n")
+            return self.send(200, dict(task_name="scan", task_id="t-1", status="queued"))
         if u.path == "/api/sync/negotiate":
             if not self.authed(): return self.send(401, {})
             return self.send(200, negotiate(body))
@@ -136,7 +160,14 @@ class H(BaseHTTPRequestHandler):
             return self.send(400, dict(detail="invalid code"))
         self.send(404, {})
     def do_PUT(self):
-        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if self.path.startswith("/api/roms/upload/"):
+            if not self.authed(): return self.send(401, {})
+            up = UPLOADS[self.path.split("/")[4]]; i = int(self.headers["x-chunk-index"])
+            up["parts"][i] = raw
+            sys.stderr.write("mock: UPLOAD-CHUNK %d %d bytes\n" % (i, len(raw)))
+            return self.send(200, dict(received=len(up["parts"]), total=up["chunks"]))
+        body = json.loads(raw or b"{}")
         sys.stderr.write("mock: REPORT " + self.path + " " + json.dumps(body) + "\n")
         if not self.authed(): return self.send(401, {})
         self.send(200, dict(status=body.get("status")))

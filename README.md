@@ -15,7 +15,13 @@ Needs Docker, git, make and zip.
 ```sh
 make            # ARM build in the Miyoo toolchain, then dist/RomM and dist/RomM.zip
 make test       # host build, scripted UI runs against a mock RomM
+./build.sh      # all of it with checks: tools, tests, ARM build, package
 ```
+
+`build.sh` stops at the first failing step and says why (exit codes: 1 tools
+or use, 2 Onion files, 3 tests, 4 ARM build/package, 5 incomplete result).
+`--skip-tests` leaves out the tests, `--clean` starts from scratch,
+`BUILD=<folder>` builds elsewhere.
 
 Copy `dist/RomM/App` and `dist/RomM/Icons` onto the SD card (or unzip
 `dist/RomM.zip` there). The app shows up in Apps as RomM.
@@ -64,5 +70,6 @@ docs/       RomM's API description (5.4.1), TODO
 (`ROMM_KEYS`, see `scripted_key()` in `src/main.c`). Every step is saved as a
 screenshot in `build/tests/<run>/shots/`, and `tests/run_all.sh` checks the
 results: downloads, multi-file games, search, device pairing, games sent from
-RomM, save sync (upload, download into the right core folder, conflicts),
+RomM, save sync (upload, download into the right core folder, conflicts,
+off by default), uploading games RomM lacks,
 and error handling.

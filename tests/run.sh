@@ -38,7 +38,19 @@ case "$SETUP" in
          printf 'display_name = "SNES"\ncorename = "Snes9x"\n' > "$OUT/RetroArch/.retroarch/cores/snes9x_libretro.info"
          # left from another server: its ids are other games here
          printf 'server\thttp://old.example\n3\tGBA\tFusion (USA).gba\n' > "$OUT/home/games.cfg"
-         printf 'url=%s\ntoken=tok-123\ndevice_id=dev-42\nroms_root=%s\n' $U "$OUT/Roms" ;;
+         printf 'url=%s\ntoken=tok-123\ndevice_id=dev-42\nroms_root=%s\n' $U "$OUT/Roms"
+         [ -n "${SAVE_SYNC-1}" ] && echo "save_sync=${SAVE_SYNC-1}" ;; # SAVE_SYNC="": the default
+  upload) # games RomM lacks, one it has, one it has under another name, a folder
+         G="$OUT/Roms/GBA"
+         echo rom > "$G/Fusion (USA).gba"
+         printf minish > "$G/minish_renamed.gba"
+         head -c 5000000 /dev/urandom > "$G/My Hack.gba"
+         printf poke > "$G/$(printf 'Pok\303\251mon') Hack.gba"
+         mkdir -p "$G/Multi Game" "$G/Imgs" && echo x > "$G/Multi Game/a.bin"
+         printf 'url=%s\ntoken=tok-123\nroms_root=%s\n' $U "$OUT/Roms" ;;
+  cached) # the answers kept by the device run: RomM not asked again
+         cp /out/device/home/cache.json "$OUT/home/"
+         sed "s#^roms_root=.*#roms_root=$OUT/Roms#" /out/device/home/romm.cfg ;;
   pre)   touch "$OUT/Roms/SFC/Super Metroid (Japan, USA).sfc"
          printf 'url=%s\nroms_root=%s\n' $U "$OUT/Roms" ;;
 esac > "$OUT/home/romm.cfg"

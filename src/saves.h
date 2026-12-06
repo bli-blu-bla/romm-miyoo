@@ -34,6 +34,14 @@ typedef struct {
 // rom_id (games.cfg in the app's folder).
 void saves_remember(int rom_id, const char *folder, const char *entry);
 
+// Not a game in a Roms folder: lists, pictures, Onion's caches, ...
+bool saves_notGame(const char *name);
+
+// The largest game file matched by its MD5
+#define SAVES_MAX_HASH (64LL * 1024 * 1024)
+// RomM's rom with the MD5 of this file on that platform, 0 none
+int saves_findByHash(int platform_id, const char *path);
+
 void saves_sync(const SyncPlatform *plats, int n, const SyncUi *ui, SyncResult *r);
 
 #endif

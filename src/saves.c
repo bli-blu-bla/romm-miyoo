@@ -27,7 +27,7 @@
 #define SLOT "autosave"
 #define MAX_SCOPE 500     // rom_ids RomM takes in one negotiation
 #define MAX_LOOKUPS 200   // games asked about in one sync
-#define MAX_HASH (64LL * 1024 * 1024) // largest game file matched by its MD5
+#define MAX_HASH SAVES_MAX_HASH
 
 /* ------------------------------------------------------------ helpers */
 
@@ -270,7 +270,7 @@ typedef struct {
 static LocalRom *lr = NULL;
 static int lr_n = 0, lr_cap = 0;
 
-static bool skip_name(const char *name)
+bool saves_notGame(const char *name)
 {
     return name[0] == '.' || !strcasecmp(name, "Imgs") || ends_with(name, ".db") ||
            ends_with(name, ".png") || ends_with(name, ".txt") || ends_with(name, ".xml") ||
@@ -306,7 +306,7 @@ static void scan_roms(const SyncPlatform *plats, int n)
             continue;
         struct dirent *e;
         while ((e = readdir(d))) {
-            if (skip_name(e->d_name))
+            if (saves_notGame(e->d_name))
                 continue;
             char p[PATH_MAX + 260];
             snprintf(p, sizeof(p), "%s/%s", dir, e->d_name);
@@ -318,7 +318,7 @@ static void scan_roms(const SyncPlatform *plats, int n)
             DIR *sub = opendir(p);
             struct dirent *f;
             while (sub && (f = readdir(sub)))
-                if (!skip_name(f->d_name))
+                if (!saves_notGame(f->d_name))
                     add_rom(plats[i].id, plats[i].folder, e->d_name, f->d_name);
             if (sub)
                 closedir(sub);
@@ -335,26 +335,32 @@ static void set_rom_id(const char *folder, const char *entry, int id)
 }
 
 // The game in RomM by the MD5 of its file: for games not downloaded by the
-// app, named otherwise than in RomM. One file only, up to MAX_HASH (it is
-// read whole on every sync until found).
-static int lookup_hash(const LocalRom *r)
+// app, named otherwise than in RomM. One file only, up to SAVES_MAX_HASH
+// (it is read whole on every sync until found).
+int saves_findByHash(int platform_id, const char *path)
 {
-    char p[PATH_MAX + 260], md5[33];
-    snprintf(p, sizeof(p), "%s/%s/%s", g_cfg.roms_root, r->folder, r->entry);
+    char md5[33];
     struct stat st;
-    if (stat(p, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > MAX_HASH || !md5_file(p, md5))
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > MAX_HASH || !md5_file(path, md5))
         return 0;
-    char path[128];
-    snprintf(path, sizeof(path), "/api/roms/by-hash?md5_hash=%s", md5);
+    char q[128];
+    snprintf(q, sizeof(q), "/api/roms/by-hash?md5_hash=%s", md5);
     Buf b;
     char err[256] = "";
-    long code = net_get(path, &b, err, sizeof(err));
+    long code = net_get(q, &b, err, sizeof(err));
     cJSON *j = code >= 200 && code < 300 ? cJSON_Parse(b.data ? b.data : "") : NULL;
     buf_free(&b);
-    int id = j && jint(j, "platform_id") == r->pid ? jint(j, "id") : 0;
+    int id = j && jint(j, "platform_id") == platform_id ? jint(j, "id") : 0;
     if (j)
         cJSON_Delete(j);
     return id;
+}
+
+static int lookup_hash(const LocalRom *r)
+{
+    char p[PATH_MAX + 260];
+    snprintf(p, sizeof(p), "%s/%s/%s", g_cfg.roms_root, r->folder, r->entry);
+    return saves_findByHash(r->pid, p);
 }
 
 // The game in RomM: searched by the words of its name, then matched by

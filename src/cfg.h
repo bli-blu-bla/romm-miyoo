@@ -5,6 +5,9 @@
 
 #define CFG_STR 512
 
+// When the saves are synced with RomM (romm.cfg: save_sync=0/1/2; 1 was "on")
+enum { SYNC_OFF = 0, SYNC_START = 1, SYNC_MANUAL = 2 };
+
 // romm.cfg in the app's folder: key=value lines, written back on change.
 typedef struct {
     char url[CFG_STR];       // https://romm.example.lan (no trailing slash)
@@ -15,7 +18,7 @@ typedef struct {
     bool insecure;           // skip TLS certificate check (self-signed)
     bool save_covers;        // copy the cover to Roms/<SYS>/Imgs
     bool rotate180;          // turn the picture in software
-    bool sync_saves;         // saves synced with RomM when the app opens
+    int sync_saves;          // SYNC_OFF (default), SYNC_START: when the app opens and by hand, SYNC_MANUAL: by hand only
     char device_id[128];     // this console in RomM's devices
     char device_ident[64];   // our own id of the console, sent at pairing
 } Config;

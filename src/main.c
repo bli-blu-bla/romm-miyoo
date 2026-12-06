@@ -2,10 +2,12 @@
  * RomM client for RedOnion (Miyoo Mini Plus): browse and search a RomM
  * server's library with covers, and download games into Roms/.
  *
- * Screens: platforms -> games (a platform's, or a search's) -> details.
+ * Screens: platforms -> games (a platform's, or a search's) -> details;
+ * SELECT on a platform: its games only on the Miyoo, to upload to RomM.
  * START opens the settings (server, pairing code or login).
  */
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
@@ -20,6 +22,7 @@
 
 #include "cjson/cJSON.h"
 
+#include "cache.h"
 #include "cfg.h"
 #include "gfx.h"
 #include "net.h"
@@ -35,7 +38,7 @@
 #define SIDE_X 400
 #define SIDE_W 228
 
-typedef enum { SCR_PLATFORMS, SCR_ROMS, SCR_DETAIL } Screen;
+typedef enum { SCR_PLATFORMS, SCR_ROMS, SCR_DETAIL, SCR_LOCAL } Screen;
 
 static bool quit = false;
 
@@ -60,7 +63,7 @@ static int detail_scroll = 0;
 
 static char server_label[128] = "";
 
-static int install_on = -1; // RomM's "install on device": -1 not asked yet
+static int install_on = -1; // RomM's "install on device": -1 not asked yet (the cache may say), -2 ask RomM
 static Uint32 next_claim = 0;
 static int claim_fails = 0;
 
@@ -524,12 +527,43 @@ static int cmp_plat(const void *a, const void *b)
     return strcasecmp(((const Platform *)a)->name, ((const Platform *)b)->name);
 }
 
-static bool load_platforms(void)
+// The platforms, from the cache when not a day old (fresh: from RomM)
+static bool load_platforms(bool fresh)
 {
-    loading("Loading platforms...");
-    cJSON *j = api_get("/api/platforms", "The platforms could not be loaded.");
-    if (!j)
-        return false;
+    cJSON *j = NULL;
+    char *kept = fresh ? NULL : cache_get("platforms", CACHE_DAY);
+    if (kept) {
+        j = cJSON_Parse(kept);
+        free(kept);
+    }
+    if (!cJSON_IsArray(j)) {
+        cJSON_Delete(j);
+        loading("Loading platforms...");
+        j = api_get("/api/platforms", "The platforms could not be loaded.");
+        if (!j)
+            return false;
+        // kept: only what is used here, RomM's answer is long
+        cJSON *keep = cJSON_CreateArray();
+        const cJSON *p;
+        static const char *const fields[] = {"custom_name", "display_name", "name", "slug", "fs_slug"};
+        cJSON_ArrayForEach(p, j)
+        {
+            if (jnum(p, "rom_count") <= 0)
+                continue;
+            cJSON *o = cJSON_CreateObject();
+            cJSON_AddNumberToObject(o, "id", jnum(p, "id"));
+            cJSON_AddNumberToObject(o, "rom_count", jnum(p, "rom_count"));
+            for (size_t f = 0; f < sizeof(fields) / sizeof(fields[0]); f++)
+                cJSON_AddStringToObject(o, fields[f], jstr(p, fields[f]));
+            cJSON_AddItemToArray(keep, o);
+        }
+        char *text = cJSON_PrintUnformatted(keep);
+        if (text)
+            cache_put("platforms", text);
+        free(text);
+        cJSON_Delete(j);
+        j = keep;
+    }
     plat_free();
     int n = cJSON_GetArraySize(j);
     plats = calloc(n > 0 ? n : 1, sizeof(Platform));
@@ -1007,6 +1041,420 @@ static void download(Rom *rom)
     download_rom(rom, false, reason, sizeof(reason));
 }
 
+/* --------------------------------------------------------------- upload */
+
+// Games on the Miyoo that RomM does not have, for one platform: uploaded
+// in chunks (/api/roms/upload/...), then RomM is asked to scan the
+// platform so they show up.
+
+#define UPLOAD_CHUNK (4 * 1024 * 1024)
+
+typedef enum { UP_NEW, UP_DONE, UP_THERE, UP_FAILED } UpState;
+
+typedef struct {
+    char name[256]; // file (or folder) in Roms/<folder>
+    int64_t size;
+    bool dir;       // a game of several files: not uploaded
+    UpState state;
+    char err[160];  // why UP_FAILED
+} LocalGame;
+
+static LocalGame *lg = NULL;
+static int lg_n = 0, lg_cap = 0, lg_sel = 0, lg_scroll = 0;
+static Platform lg_plat;  // the platform of the list
+static int lg_uploaded = 0; // not yet scanned by RomM
+
+static int cmp_local(const void *a, const void *b)
+{
+    return strcasecmp(((const LocalGame *)a)->name, ((const LocalGame *)b)->name);
+}
+
+// The file names RomM has for the platform (safe_name'd fs_name, and
+// fs_name_no_ext), NULL when they could not be loaded
+static char **server_names(int platform_id, int *count)
+{
+    char **names = NULL;
+    int n = 0, cap = 0, total = 1;
+    for (int offset = 0; offset < total && !quit;) {
+        char path[256];
+        snprintf(path, sizeof(path),
+                 "/api/roms?platform_ids=%d&limit=250&offset=%d&with_char_index=false&with_filter_values=false",
+                 platform_id, offset);
+        cJSON *j = api_get(path, "The games in RomM could not be loaded.");
+        if (!j) {
+            for (int i = 0; i < n; i++)
+                free(names[i]);
+            free(names);
+            return NULL;
+        }
+        const cJSON *items = cJSON_GetObjectItemCaseSensitive(j, "items");
+        int add = cJSON_GetArraySize(items);
+        total = (int)jnum(j, "total");
+        const cJSON *r;
+        cJSON_ArrayForEach(r, items)
+        {
+            if (n + 2 > cap) {
+                cap = cap ? cap * 2 : 256;
+                names = realloc(names, cap * sizeof(char *));
+            }
+            char fs[256];
+            safe_name(jstr(r, "fs_name"), fs, sizeof(fs));
+            names[n++] = strdup(fs);
+            names[n++] = strdup(jstr(r, "fs_name_no_ext"));
+        }
+        cJSON_Delete(j);
+        if (add == 0)
+            break;
+        offset += add;
+    }
+    *count = n;
+    return names;
+}
+
+// The local games of the platform RomM does not have (by name)
+static bool open_local(const Platform *p)
+{
+    if (!p->folder[0]) {
+        message("No folder", "This platform has no folder on the Miyoo yet: it is chosen at the first download.",
+                C_YELLOW);
+        return false;
+    }
+    lg_plat = *p;
+    lg_n = lg_sel = lg_scroll = 0;
+    lg_uploaded = 0;
+    loading("Comparing with RomM...");
+    int sn = 0;
+    char **sv = server_names(p->id, &sn);
+    if (!sv)
+        return false;
+    char dir[PATH_MAX];
+    snprintf(dir, sizeof(dir), "%s/%s", g_cfg.roms_root, p->folder);
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    while (d && (e = readdir(d))) {
+        if (saves_notGame(e->d_name))
+            continue;
+        char stem[256];
+        snprintf(stem, sizeof(stem), "%s", e->d_name);
+        char *dot = strrchr(stem, '.');
+        if (dot && dot != stem)
+            *dot = '\0';
+        bool there = false;
+        for (int i = 0; i < sn && !there; i++)
+            there = !strcasecmp(sv[i], e->d_name) || !strcasecmp(sv[i], stem);
+        if (there)
+            continue;
+        char p2[PATH_MAX + 260];
+        snprintf(p2, sizeof(p2), "%s/%s", dir, e->d_name);
+        struct stat st;
+        if (stat(p2, &st) != 0)
+            continue;
+        if (lg_n == lg_cap) {
+            lg_cap = lg_cap ? lg_cap * 2 : 64;
+            lg = realloc(lg, lg_cap * sizeof(LocalGame));
+        }
+        LocalGame *g = &lg[lg_n++];
+        memset(g, 0, sizeof(*g));
+        snprintf(g->name, sizeof(g->name), "%s", e->d_name);
+        g->dir = S_ISDIR(st.st_mode);
+        g->size = g->dir ? 0 : (int64_t)st.st_size;
+    }
+    if (d)
+        closedir(d);
+    for (int i = 0; i < sn; i++)
+        free(sv[i]);
+    free(sv);
+    qsort(lg, lg_n, sizeof(LocalGame), cmp_local);
+    return true;
+}
+
+typedef struct {
+    Progress *pr;
+    int64_t base, total;
+} ChunkProgress;
+
+static bool chunk_cb(void *ud, int64_t now, int64_t total)
+{
+    (void)total;
+    ChunkProgress *c = ud;
+    return progress_cb(c->pr, c->base + now, c->total);
+}
+
+static void upload_cancel(const char *upload_id)
+{
+    char path[160], err[64];
+    Buf b;
+    snprintf(path, sizeof(path), "/api/roms/upload/%s/cancel", upload_id);
+    net_sendJson("POST", path, "", &b, err, sizeof(err));
+    buf_free(&b);
+}
+
+// One game into RomM's platform folder. False when cancelled.
+static bool upload_game(LocalGame *g)
+{
+    if (g->dir) {
+        g->state = UP_FAILED;
+        snprintf(g->err, sizeof(g->err), "A game in a folder: only single files are uploaded.");
+        return true;
+    }
+    char file[PATH_MAX + 260];
+    snprintf(file, sizeof(file), "%s/%s/%s", g_cfg.roms_root, lg_plat.folder, g->name);
+
+    // the same game under another name: not uploaded twice
+    if (g->size <= SAVES_MAX_HASH) {
+        loading("Checking RomM...");
+        int id = saves_findByHash(lg_plat.id, file);
+        if (id) {
+            g->state = UP_THERE;
+            saves_remember(id, lg_plat.folder, g->name);
+            return true;
+        }
+    }
+
+    FILE *fp = fopen(file, "rb");
+    if (!fp) {
+        g->state = UP_FAILED;
+        snprintf(g->err, sizeof(g->err), "Cannot read the file.");
+        return true;
+    }
+    int chunks = (int)((g->size + UPLOAD_CHUNK - 1) / UPLOAD_CHUNK);
+    // the header takes Latin-1 only: the name goes in the body as it is
+    char hname[256];
+    snprintf(hname, sizeof(hname), "%s", g->name);
+    for (char *q = hname; *q; q++)
+        if ((unsigned char)*q >= 0x80)
+            *q = '_';
+    char h1[64], h2[300], h3[64], h4[64];
+    snprintf(h1, sizeof(h1), "x-upload-platform: %d", lg_plat.id);
+    snprintf(h2, sizeof(h2), "x-upload-filename: %s", hname);
+    snprintf(h3, sizeof(h3), "x-upload-total-size: %lld", (long long)g->size);
+    snprintf(h4, sizeof(h4), "x-upload-total-chunks: %d", chunks);
+    const char *hs[] = {h1, h2, h3, h4, NULL};
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "filename", g->name);
+    char *json = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    Buf b;
+    char err[256] = "";
+    long code = net_sendJsonH("POST", "/api/roms/upload/start", json, hs, 30L, &b, err, sizeof(err));
+    free(json);
+    cJSON *j = code >= 200 && code < 300 ? cJSON_Parse(b.data ? b.data : "") : NULL;
+    char upload_id[80] = "";
+    if (j)
+        snprintf(upload_id, sizeof(upload_id), "%s", jstr(j, "upload_id"));
+    if (j)
+        cJSON_Delete(j);
+    bool exists = code == 400 && b.data && strstr(b.data, "already exists");
+    buf_free(&b);
+    if (exists) { // the same name in RomM's folder, not scanned yet
+        fclose(fp);
+        g->state = UP_THERE;
+        return true;
+    }
+    if (!upload_id[0]) {
+        fclose(fp);
+        g->state = UP_FAILED;
+        if (code == 401 || code == 403)
+            snprintf(g->err, sizeof(g->err),
+                     "RomM refused it: your user needs the right to edit the library, and this device paired again (settings).");
+        else
+            snprintf(g->err, sizeof(g->err), "%s", err[0] ? err : "No answer from the server.");
+        return true;
+    }
+
+    Rom shown = {0};
+    snprintf(shown.name, sizeof(shown.name), "%s", g->name);
+    shown.size = g->size;
+    Progress pr = {.rom = &shown, .started = SDL_GetTicks(), .last_t = SDL_GetTicks(), .title = "Uploading to RomM"};
+    pr.under = SDL_ConvertSurface(g_screen, g_screen->format, SDL_SWSURFACE);
+    char *buf = malloc(UPLOAD_CHUNK);
+    bool ok = buf != NULL;
+    int64_t sent = 0;
+    for (int i = 0; ok && i < chunks; i++) {
+        size_t len = fread(buf, 1, UPLOAD_CHUNK, fp);
+        if (len == 0) {
+            snprintf(err, sizeof(err), "Cannot read the file.");
+            ok = false;
+            break;
+        }
+        char path[160], hi[48];
+        snprintf(path, sizeof(path), "/api/roms/upload/%s", upload_id);
+        snprintf(hi, sizeof(hi), "x-chunk-index: %d", i);
+        const char *ch[] = {hi, NULL};
+        ChunkProgress cp = {.pr = &pr, .base = sent, .total = g->size};
+        long c = 0;
+        for (int attempt = 0; attempt < 3 && !pr.cancel; attempt++) {
+            err[0] = '\0';
+            c = net_putBytes(path, buf, len, ch, chunk_cb, &cp, &b, err, sizeof(err));
+            buf_free(&b);
+            if ((c >= 200 && c < 300) || (c >= 400 && c < 500))
+                break; // done, or refused: not tried again
+        }
+        ok = c >= 200 && c < 300 && !pr.cancel;
+        sent += len;
+    }
+    free(buf);
+    fclose(fp);
+    if (ok) {
+        loading("RomM puts the file together...");
+        char path[160];
+        snprintf(path, sizeof(path), "/api/roms/upload/%s/complete", upload_id);
+        code = net_sendJsonH("POST", path, "", NULL, 600L, &b, err, sizeof(err));
+        buf_free(&b);
+        ok = code >= 200 && code < 300;
+    }
+    else
+        upload_cancel(upload_id);
+    if (pr.under) {
+        SDL_BlitSurface(pr.under, NULL, g_screen, NULL);
+        SDL_FreeSurface(pr.under);
+    }
+    if (pr.cancel)
+        return false;
+    if (ok) {
+        g->state = UP_DONE;
+        lg_uploaded++;
+    }
+    else {
+        g->state = UP_FAILED;
+        snprintf(g->err, sizeof(g->err), "%s", err[0] ? err : "No answer from the server.");
+    }
+    return true;
+}
+
+// RomM looks for the new files of the platform
+static void scan_uploaded(void)
+{
+    if (lg_uploaded == 0)
+        return;
+    char json[64], err[256] = "", text[300];
+    snprintf(json, sizeof(json), "{\"type\":\"quick\",\"platforms\":[%d]}", lg_plat.id);
+    Buf b;
+    loading("Asking RomM to scan...");
+    long code = net_sendJsonH("POST", "/api/tasks/scan", json, NULL, 30L, &b, err, sizeof(err));
+    buf_free(&b);
+    int n = lg_uploaded;
+    lg_uploaded = 0;
+    if (code >= 200 && code < 300) {
+        snprintf(text, sizeof(text), "%d %s uploaded. RomM is scanning %s: %s up in a moment.", n,
+                 n == 1 ? "game" : "games", lg_plat.name, n == 1 ? "it shows" : "they show");
+        message("Uploaded", text, C_GREEN);
+    }
+    else {
+        snprintf(text, sizeof(text),
+                 "%d %s uploaded. RomM did not start a scan (%s): scan %s in RomM's web page so %s up.", n,
+                 n == 1 ? "game" : "games", err[0] ? err : "no answer", lg_plat.name, n == 1 ? "it shows" : "they show");
+        message("Uploaded, not scanned", text, C_YELLOW);
+    }
+}
+
+static void upload_selected(void)
+{
+    if (lg_n == 0)
+        return;
+    LocalGame *g = &lg[lg_sel];
+    if (g->state == UP_DONE || g->state == UP_THERE)
+        return;
+    upload_game(g);
+    if (g->state == UP_FAILED)
+        message("Not uploaded", g->err, C_RED);
+    scan_uploaded();
+}
+
+static void upload_all(void)
+{
+    int n = 0;
+    int64_t bytes = 0;
+    for (int i = 0; i < lg_n; i++)
+        if (!lg[i].dir && (lg[i].state == UP_NEW || lg[i].state == UP_FAILED)) {
+            n++;
+            bytes += lg[i].size;
+        }
+    if (n == 0) {
+        message("Nothing to upload", "Every game of this list is in RomM or cannot be uploaded.", C_GREEN);
+        return;
+    }
+    char sz[32], q[200];
+    fmt_size(bytes, sz, sizeof(sz));
+    snprintf(q, sizeof(q), "Upload %d %s (%s) to RomM?", n, n == 1 ? "game" : "games", sz);
+    if (!confirm("Upload all", q, "Upload"))
+        return;
+    int failed = 0;
+    for (int i = 0; i < lg_n && !quit; i++) {
+        LocalGame *g = &lg[i];
+        if (g->dir || g->state == UP_DONE || g->state == UP_THERE)
+            continue;
+        lg_sel = i;
+        if (!upload_game(g))
+            break; // cancelled: the rest too
+        failed += g->state == UP_FAILED;
+    }
+    if (failed) {
+        char t[300];
+        snprintf(t, sizeof(t), "%d %s could not be uploaded. Select one to see why.", failed,
+                 failed == 1 ? "game" : "games");
+        message("Some not uploaded", t, C_YELLOW);
+    }
+    scan_uploaded();
+}
+
+static void draw_local(void)
+{
+    gfx_fill(0, 0, SCR_W, SCR_H, C_BG);
+    char sub[160];
+    snprintf(sub, sizeof(sub), "%s  -  %d / %d", lg_plat.name, lg_n ? lg_sel + 1 : 0, lg_n);
+    gfx_header("Only on the Miyoo", sub);
+    ensure_visible(lg_sel, &lg_scroll, LIST_ROWS, lg_n);
+    for (int i = 0; i < LIST_ROWS && lg_scroll + i < lg_n; i++) {
+        LocalGame *g = &lg[lg_scroll + i];
+        int y = BODY_Y + i * ROW_H;
+        bool sel = lg_scroll + i == lg_sel;
+        draw_row_bg(y, sel);
+        char sz[32] = "folder";
+        if (!g->dir)
+            fmt_size(g->size, sz, sizeof(sz));
+        int sw = gfx_text(g_font.small, sz, LIST_X + LIST_W - 14, y + 12, sel ? C_DIM : C_FAINT, 0, ALIGN_RIGHT);
+        int tx = LIST_X + 16;
+        if (g->state != UP_NEW) {
+            Uint32 c = g->state == UP_FAILED ? C_RED : g->state == UP_DONE ? C_GREEN : C_ACCENT;
+            gfx_round(tx, y + 16, 8, 8, 4, c);
+            tx += 16;
+        }
+        gfx_text(g_font.body, g->name, tx, y + 9, sel ? C_TEXT : g->dir ? C_FAINT : C_DIM,
+                 LIST_X + LIST_W - 26 - sw - tx, ALIGN_LEFT);
+    }
+    draw_scrollbar(LIST_X + LIST_W + 4, BODY_Y + 6, BODY_H - 12, lg_scroll, LIST_ROWS, lg_n);
+    if (lg_n == 0)
+        gfx_wrap(g_font.body, "RomM has every game of this folder.", LIST_X + 16, BODY_Y + 60, LIST_W - 32, 24, 0,
+                 3, C_DIM);
+
+    int x = SIDE_X, y = BODY_Y + 12;
+    gfx_round(x, y, SIDE_W, BODY_H - 24, 12, C_PANEL);
+    if (lg_n > 0) {
+        LocalGame *g = &lg[lg_sel];
+        int lines = gfx_wrap(g_font.title, g->name, x + 16, y + 16, SIDE_W - 32, 30, 0, 4, C_TEXT);
+        int ty = y + 24 + (lines > 4 ? 4 : lines) * 30;
+        char t[96];
+        snprintf(t, sizeof(t), "Roms/%s", lg_plat.folder);
+        gfx_text(g_font.small, t, x + 16, ty, C_FAINT, SIDE_W - 32, ALIGN_LEFT);
+        ty += 34;
+        const char *state;
+        Uint32 col;
+        switch (g->state) {
+        case UP_DONE: state = "Uploaded. In RomM after its scan."; col = C_GREEN; break;
+        case UP_THERE: state = "RomM has it already."; col = C_ACCENT; break;
+        case UP_FAILED: state = g->err; col = C_RED; break;
+        default:
+            state = g->dir ? "A game in a folder: only single files are uploaded." : "Not in RomM. A uploads it.";
+            col = g->dir ? C_FAINT : C_DIM;
+        }
+        gfx_wrap(g_font.body, state, x + 16, ty, SIDE_W - 32, 24, 0, 8, col);
+    }
+    const char *hints[] = {"A", "Upload", "X", "Upload all", "B", "Back"};
+    gfx_footer(hints, 3);
+    gfx_flip();
+}
+
 /* -------------------------------------------------------------- screens */
 
 // Side panel of the "Sync saves" row: what it does, the last outcome
@@ -1020,14 +1468,20 @@ static void draw_saves_panel(int x, int y)
     const char *state;
     char text[160];
     Uint32 col;
-    if (!g_cfg.device_id[0]) {
+    if (g_cfg.sync_saves == SYNC_OFF) {
+        state = "Turned off";
+        snprintf(text, sizeof(text), "Turn on \"Sync saves\" in the settings (START).");
+        col = C_FAINT;
+    }
+    else if (!g_cfg.device_id[0]) {
         state = "Not paired";
         snprintf(text, sizeof(text), "Pair it in the settings to sync saves.");
         col = C_FAINT;
     }
     else if (!sync_done) {
         state = "Not synced yet";
-        snprintf(text, sizeof(text), "%s", g_cfg.sync_saves ? "Synced each time the app opens." : "Sync on start is off.");
+        snprintf(text, sizeof(text), "%s", g_cfg.sync_saves == SYNC_START ? "Synced each time the app opens."
+                                                                          : "Synced when you press A here.");
         col = C_FAINT;
     }
     else if (!sync_last.ok) {
@@ -1132,6 +1586,12 @@ static void draw_platforms(void)
         else
             gfx_wrap(g_font.body, "No folder yet: chosen at the first download", x + 16, ty + 20,
                      SIDE_W - 32, 22, 0, 3, C_YELLOW);
+        if (p->folder[0]) {
+            int hy = y + BODY_H - 24 - 76;
+            gfx_fill(x + 16, hy, SIDE_W - 32, 1, C_LINE);
+            gfx_wrap(g_font.small, "SELECT: its games only on this Miyoo, to upload to RomM.", x + 16, hy + 12,
+                     SIDE_W - 32, 19, 0, 3, C_DIM);
+        }
     }
     if (plat_n == 0)
         gfx_text(g_font.body, "No platforms with games on the server.", LIST_X + 16, BODY_Y + 60, C_DIM, LIST_W, ALIGN_LEFT);
@@ -1210,8 +1670,8 @@ static void draw_roms(void)
         else if (r->genres[0])
             gfx_text(g_font.small, r->genres, x + 4, ty, C_FAINT, SIDE_W - 8, ALIGN_LEFT);
     }
-    const char *hints[] = {"A", "Details", "X", "Download", "Y", "Search", "B", "Back"};
-    gfx_footer(hints, 4);
+    const char *hints[] = {"A", "Details", "X", "Download", "Y", "Search", "SELECT", "Upload", "B", "Back"};
+    gfx_footer(hints, rom_platform ? 5 : 4);
     gfx_flip();
 }
 
@@ -1317,8 +1777,17 @@ static ConflictChoice sync_conflict(void *ud, const char *game, const char *deta
 }
 
 // auto: when the app opens; quiet unless something changed or needs a look
+// automatic: when the app opens (only with "At start")
 static void sync_saves(bool automatic)
 {
+    if (automatic && g_cfg.sync_saves != SYNC_START)
+        return;
+    if (g_cfg.sync_saves == SYNC_OFF) {
+        if (!automatic)
+            message("Save sync is off", "Turn on \"Sync saves\" in the settings (START) to keep the saves the same as in RomM.",
+                    C_YELLOW);
+        return;
+    }
     if (!g_cfg.device_id[0]) {
         if (!automatic)
             message("Not paired", "Pair this device in the settings (START) to sync saves.", C_YELLOW);
@@ -1402,15 +1871,15 @@ static void settings_value(int i, char *out, size_t size)
         snprintf(out, size, "%s", g_cfg.save_covers ? "On" : "Off");
         break;
     case SET_SYNC:
-        snprintf(out, size, "%s", g_cfg.sync_saves ? "On" : "Off");
+        snprintf(out, size, "%s", g_cfg.sync_saves == SYNC_START ? "At start" : g_cfg.sync_saves == SYNC_MANUAL ? "Manual" : "Off");
         break;
     }
 }
 
 static const char *settings_label[SET_COUNT] = {
     "Server address", "Pair this device", "Username", "Password",
-    "Allow self-signed certificate", "Save covers to Imgs", "Sync saves when opened", "Test connection",
-    "Clear cover cache", "Log out"};
+    "Allow self-signed certificate", "Save covers to Imgs", "Sync saves", "Test connection",
+    "Clear cache", "Log out"};
 
 static const char *settings_help[SET_COUNT] = {
     "The address of your RomM, as in the browser: http://192.168.1.10:8080 or https://romm.example.com",
@@ -1419,9 +1888,9 @@ static const char *settings_help[SET_COUNT] = {
     "The password for the user name. Stored on the SD card in romm.cfg.",
     "For a server with its own (self-signed) HTTPS certificate. Leave off otherwise.",
     "Copy a game's cover into Roms/<console>/Imgs when it is downloaded, as its box art.",
-    "Exchange the in-game saves with RomM each time the app is opened. Off: only with \"Sync saves\".",
+    "Saves kept the same as in RomM. At start: each time the app opens, and by hand. Manual: only with \"Sync saves\" in the list. Off: left alone.",
     "Checks the address and the login.",
-    "Deletes the covers kept on the SD card. They are downloaded again when shown.",
+    "Deletes the covers and RomM's answers kept on the SD card (platforms and the like, kept a day). Loaded again when needed.",
     "Forgets the pairing, the user name and the password here. The device stays listed in RomM until removed there."};
 
 static int set_sel = 0;
@@ -1566,7 +2035,7 @@ static bool pair_device(void)
     cJSON *scopes = cJSON_AddArrayToObject(o, "requested_scopes");
     const char *want[] = {"me.read", "roms.read", "platforms.read", "assets.read",
                           "devices.read", "devices.write", "roms.user.read", "collections.read",
-                          "assets.write"};
+                          "assets.write", "roms.write", "tasks.run"};
     for (size_t i = 0; i < sizeof(want) / sizeof(want[0]); i++)
         cJSON_AddItemToArray(scopes, cJSON_CreateString(want[i]));
     char *json = cJSON_PrintUnformatted(o);
@@ -1711,7 +2180,7 @@ static bool pair_device(void)
     if (fail)
         message("Not paired", fail, C_RED);
     if (paired) {
-        install_on = -1;
+        install_on = -2;
         next_claim = 0;
         message("Paired", "This Miyoo is now a device in RomM.\n\nGames sent to it from RomM's web page are downloaded while this app is open.", C_GREEN);
     }
@@ -1724,6 +2193,12 @@ static bool pair_device(void)
 // offered in RomM's "Install on device" (capabilities.remote_install).
 static void declare_capabilities(void)
 {
+    // once per device: RomM keeps it
+    char *done = cache_get("capabilities", CACHE_FOREVER);
+    bool known = done && !strcmp(done, g_cfg.device_id);
+    free(done);
+    if (known)
+        return;
     char path[300], err[256] = "";
     char *id = net_escape(g_cfg.device_id);
     snprintf(path, sizeof(path), "/api/devices/%s", id);
@@ -1732,6 +2207,8 @@ static void declare_capabilities(void)
     long code = net_sendJson("PUT", path, "{\"capabilities\":{\"remote_install\":true}}", &b, err, sizeof(err));
     buf_free(&b);
     fprintf(stderr, "capabilities: %ld %s\n", code, err);
+    if (code >= 200 && code < 300)
+        cache_put("capabilities", g_cfg.device_id);
 }
 
 static void ensure_device(void)
@@ -1763,6 +2240,7 @@ static void ensure_device(void)
     if (j && jstr(j, "device_id")[0]) {
         snprintf(g_cfg.device_id, sizeof(g_cfg.device_id), "%s", jstr(j, "device_id"));
         cfg_save();
+        cache_put("capabilities", g_cfg.device_id); // sent with the registration
         fprintf(stderr, "registered as device %s\n", g_cfg.device_id);
     }
     else
@@ -1771,9 +2249,16 @@ static void ensure_device(void)
         cJSON_Delete(j);
 }
 
-// Whether RomM lets games be sent to devices (its heartbeat says)
-static int install_enabled(void)
+// Whether RomM lets games be sent to devices (its heartbeat says); the
+// answer kept a day (fresh: asked again)
+static int install_enabled(bool fresh)
 {
+    char *kept = fresh ? NULL : cache_get("install_enabled", CACHE_DAY);
+    if (kept) {
+        int on = atoi(kept) ? 1 : 0;
+        free(kept);
+        return on;
+    }
     Buf b;
     char err[256] = "";
     long code = net_get("/api/heartbeat", &b, err, sizeof(err));
@@ -1784,6 +2269,7 @@ static int install_enabled(void)
     const cJSON *d = cJSON_GetObjectItemCaseSensitive(j, "DEVICE_INSTALL");
     int on = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(d, "ENABLED")) ? 1 : 0;
     cJSON_Delete(j);
+    cache_put("install_enabled", on ? "1" : "0");
     return on;
 }
 
@@ -1832,11 +2318,12 @@ static void poll_installs(bool now)
     next_claim = t + (wait > CLAIM_MAX_MS ? CLAIM_MAX_MS : wait);
 
     if (install_on < 0) {
-        install_on = install_enabled();
-        if (install_on < 0) {
+        int on = install_enabled(install_on == -2);
+        if (on < 0) {
             claim_fails++;
             return;
         }
+        install_on = on;
     }
     if (!install_on)
         return;
@@ -1974,7 +2461,8 @@ static bool settings_action(void)
         cfg_save();
         break;
     case SET_SYNC:
-        g_cfg.sync_saves = !g_cfg.sync_saves;
+        // Off -> At start -> Manual -> Off
+        g_cfg.sync_saves = g_cfg.sync_saves == SYNC_OFF ? SYNC_START : g_cfg.sync_saves == SYNC_START ? SYNC_MANUAL : SYNC_OFF;
         cfg_save();
         break;
     case SET_TEST:
@@ -1982,7 +2470,10 @@ static bool settings_action(void)
         break;
     case SET_CACHE:
         cover_clearCache();
-        message("Done", "The cover cache is empty.", C_GREEN);
+        cache_drop(NULL);
+        install_on = -2;
+        message("Done", "The covers and the answers kept from RomM are deleted. The platforms are loaded again.", C_GREEN);
+        return true;
         break;
     case SET_LOGOUT:
         if (confirm("Log out", "Forget the pairing and the login on this device?", "Log out")) {
@@ -2019,8 +2510,8 @@ static void settings_loop(bool first_run)
             set_sel = (set_sel + 1) % SET_COUNT;
     }
     if (changed && !quit && cfg_hasLogin()) {
-        install_on = -1;
-        if (load_platforms()) {
+        install_on = -2; // asked again, as the platforms
+        if (load_platforms(true)) {
             ensure_device();
             draw_platforms();
             poll_installs(true);
@@ -2065,18 +2556,17 @@ int main(void)
     }
     cover_start();
 
-    Screen scr = SCR_PLATFORMS;
+    Screen scr = SCR_PLATFORMS, local_back = SCR_PLATFORMS;
     gfx_fill(0, 0, SCR_W, SCR_H, C_BG);
     gfx_header("RomM", server_label);
     if (!cfg_hasLogin())
         settings_loop(true);
-    else if (!load_platforms())
+    else if (!load_platforms(false))
         settings_loop(false);
     else {
         ensure_device();
         draw_platforms();
-        if (g_cfg.sync_saves)
-            sync_saves(true);
+        sync_saves(true); // only with "At start"
         poll_installs(true);
     }
 
@@ -2093,6 +2583,8 @@ int main(void)
             cover_request(&roms[rom_sel]);
             detail_max = draw_detail();
         }
+        else if (scr == SCR_LOCAL)
+            draw_local();
         // a cover still coming: drawn again soon
         SDLKey k = next_key(scr == SCR_PLATFORMS ? 1000 : 120);
         if (k == SDLK_UNKNOWN) {
@@ -2123,6 +2615,12 @@ int main(void)
                 if (open_list(p->id, NULL, p->name))
                     scr = SCR_ROMS;
             }
+            else if (k == BTN_SELECT && plat_sel >= PLAT_ROW0 && plat_sel - PLAT_ROW0 < plat_n) {
+                if (open_local(&plats[plat_sel - PLAT_ROW0])) {
+                    local_back = SCR_PLATFORMS;
+                    scr = SCR_LOCAL;
+                }
+            }
             else
                 plat_sel = move_sel(k, plat_sel, plat_n + PLAT_ROW0, LIST_ROWS);
             break;
@@ -2145,6 +2643,13 @@ int main(void)
             }
             else if (k == BTN_START)
                 settings_loop(false);
+            else if (k == BTN_SELECT && rom_platform) {
+                for (int i = 0; i < plat_n; i++)
+                    if (plats[i].id == rom_platform && open_local(&plats[i])) {
+                        local_back = SCR_ROMS;
+                        scr = SCR_LOCAL;
+                    }
+            }
             else {
                 rom_sel = move_sel(k, rom_sel, rom_n, LIST_ROWS);
                 // near the end of what is loaded: the next page
@@ -2180,6 +2685,16 @@ int main(void)
                         load_roms_page();
                 }
             }
+            break;
+        case SCR_LOCAL:
+            if (k == BTN_B)
+                scr = local_back;
+            else if (k == BTN_A)
+                upload_selected();
+            else if (k == BTN_X)
+                upload_all();
+            else
+                lg_sel = move_sel(k, lg_sel, lg_n, LIST_ROWS);
             break;
         default:
             break;
