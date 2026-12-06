@@ -17,7 +17,16 @@
 #define MAX_JSON (16 * 1024 * 1024)
 
 void net_init(void) { curl_global_init(CURL_GLOBAL_DEFAULT); }
-void net_quit(void) { curl_global_cleanup(); }
+// net_getMany's: its connections stay open from one call to the next
+static CURLM *g_multi = NULL;
+
+void net_quit(void)
+{
+    if (g_multi)
+        curl_multi_cleanup(g_multi);
+    g_multi = NULL;
+    curl_global_cleanup();
+}
 
 void buf_free(Buf *b)
 {
@@ -199,6 +208,119 @@ long net_get(const char *path, Buf *out, char *err, size_t errlen)
     curl_easy_setopt(c, CURLOPT_TIMEOUT, 45L);
     CURLcode rc = curl_easy_perform(c);
     return finish(c, rc, h, err, errlen);
+}
+
+// One easy handle per request in flight, reused for the next one: the
+// multi handle keeps the connections, so they stay open between requests.
+typedef struct {
+    CURL *c;
+    struct curl_slist *h;
+    int req; // index in reqs, -1 idle
+} Lane;
+
+static bool lane_start(CURLM *m, Lane *l, NetGet *r, int idx)
+{
+    char url[2048];
+    l->h = NULL;
+    if (!easy_on(l->c, r->path, &l->h, url, sizeof(url)))
+        return false;
+    curl_easy_setopt(l->c, CURLOPT_HTTPHEADER, l->h);
+    curl_easy_setopt(l->c, CURLOPT_WRITEFUNCTION, to_buf);
+    curl_easy_setopt(l->c, CURLOPT_WRITEDATA, &r->out);
+    curl_easy_setopt(l->c, CURLOPT_TIMEOUT, 45L);
+    curl_easy_setopt(l->c, CURLOPT_PRIVATE, (char *)l);
+    if (curl_multi_add_handle(m, l->c) != CURLM_OK) {
+        curl_slist_free_all(l->h);
+        l->h = NULL;
+        return false;
+    }
+    l->req = idx;
+    return true;
+}
+
+void net_getMany(NetGet *reqs, int n, int parallel, net_progress_cb cb, void *ud)
+{
+    for (int i = 0; i < n; i++) {
+        memset(&reqs[i].out, 0, sizeof(reqs[i].out));
+        reqs[i].code = 0;
+        reqs[i].err[0] = '\0';
+    }
+    if (n <= 0)
+        return;
+    if (parallel < 1)
+        parallel = 1;
+    if (parallel > n)
+        parallel = n;
+    if (!g_multi)
+        g_multi = curl_multi_init();
+    CURLM *m = g_multi;
+    Lane *lanes = calloc(parallel, sizeof(Lane));
+    int nl = 0;
+    for (; m && lanes && nl < parallel; nl++) {
+        if (!(lanes[nl].c = curl_easy_init()))
+            break;
+        lanes[nl].req = -1;
+    }
+    if (!m || !lanes || nl == 0) { // no multi handle: one after the other
+        for (int i = 0; i < n; i++) {
+            reqs[i].code = net_get(reqs[i].path, &reqs[i].out, reqs[i].err, sizeof(reqs[i].err));
+            if (cb && !cb(ud, i + 1, n))
+                break;
+        }
+        goto out;
+    }
+    curl_multi_setopt(m, CURLMOPT_MAX_HOST_CONNECTIONS, (long)nl);
+
+    int next = 0, done = 0, active = 0;
+    bool stop = false;
+    while (done < n && !stop) {
+        for (int i = 0; i < nl && next < n; i++)
+            if (lanes[i].req < 0) {
+                if (lane_start(m, &lanes[i], &reqs[next], next))
+                    active++;
+                else { // left with code 0
+                    snprintf(reqs[next].err, sizeof(reqs[next].err), "Out of memory");
+                    done++;
+                }
+                next++;
+            }
+        if (!active)
+            continue;
+        int running = 0;
+        if (curl_multi_perform(m, &running) != CURLM_OK)
+            break;
+        CURLMsg *msg;
+        int left;
+        while ((msg = curl_multi_info_read(m, &left))) {
+            if (msg->msg != CURLMSG_DONE)
+                continue;
+            Lane *l = NULL;
+            curl_easy_getinfo(msg->easy_handle, CURLINFO_PRIVATE, (char **)&l);
+            CURLcode rc = msg->data.result;
+            curl_multi_remove_handle(m, l->c);
+            NetGet *r = &reqs[l->req];
+            r->code = finish_on(l->c, true, rc, l->h, r->err, sizeof(r->err));
+            l->h = NULL;
+            l->req = -1;
+            active--;
+            done++;
+            if (cb && !cb(ud, done, n))
+                stop = true;
+        }
+        if (running && !stop)
+            curl_multi_poll(m, NULL, 0, 200, NULL);
+    }
+    for (int i = 0; i < nl; i++)
+        if (lanes[i].req >= 0) { // stopped: dropped unfinished
+            curl_multi_remove_handle(m, lanes[i].c);
+            curl_slist_free_all(lanes[i].h);
+            buf_free(&reqs[lanes[i].req].out);
+            snprintf(reqs[lanes[i].req].err, sizeof(reqs[lanes[i].req].err), "Cancelled");
+        }
+out:
+    for (int i = 0; lanes && i < nl; i++)
+        curl_easy_cleanup(lanes[i].c);
+    free(lanes);
 }
 
 long net_postJson(const char *path, const char *json, bool auth, Buf *out, char *err, size_t errlen)

@@ -64,6 +64,7 @@ check saves "session completed" "grep -q 'COMPLETE /api/sync/sessions/1/complete
 check saves "game named otherwise found by its MD5, its save uploaded" "grep -q 'UPLOAD rom=5 emulator=Snes9x .*name=chrono_trigger.srm .*data=chrono-local' $O/saves/server.log"
 check saves "save of a game RomM lacks counted, not sent" "grep -q 'unmatched=1' $O/saves/app.log && ! grep -q 'UPLOAD.*Homebrew' $O/saves/server.log"
 check saves "second sync: nothing left to do" "grep -q 'saves: ok=1 saves=5 up=0 down=0 removed=0 conflicts=0 skipped=0 failed=0' $O/saves/app.log"
+check saves "game lookups together, over at most 4 kept connections" "test \$(grep -c '^mock: LOOKUP' $O/saves/server.log) -ge 6 && test \$(grep '^mock: LOOKUP' $O/saves/server.log | sed 's/.*port=//' | sort -u | wc -l) -le 4"
 check saves "games learnt for the next time" "grep -q '^2	GBA	Fusion (USA).gba' $O/saves/home/games.cfg"
 check saves "ids of another server not used, the list noted for this one" "! grep -q 'rom=3 ' $O/saves/server.log && grep -q '^server	http://127.0.0.1:8080\$' $O/saves/home/games.cfg"
 

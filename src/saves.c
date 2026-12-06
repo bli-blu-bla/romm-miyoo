@@ -344,37 +344,43 @@ static void set_rom_id(const char *folder, const char *entry, int id)
 // The game in RomM by the MD5 of its file: for games not downloaded by the
 // app, named otherwise than in RomM. One file only, up to SAVES_MAX_HASH
 // (it is read whole on every sync until found).
-int saves_findByHash(int platform_id, const char *path)
+// The by-hash request for this file, false if it is not hashed
+static bool hash_path(const char *path, char *out, size_t size)
 {
     char md5[33];
     struct stat st;
     if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > MAX_HASH || !md5_file(path, md5))
-        return 0;
-    char q[128];
-    snprintf(q, sizeof(q), "/api/roms/by-hash?md5_hash=%s", md5);
-    Buf b;
-    char err[256] = "";
-    long code = net_get(q, &b, err, sizeof(err));
-    cJSON *j = code >= 200 && code < 300 ? cJSON_Parse(b.data ? b.data : "") : NULL;
-    buf_free(&b);
+        return false;
+    snprintf(out, size, "/api/roms/by-hash?md5_hash=%s", md5);
+    return true;
+}
+
+// RomM's answer to by-hash: the rom's id if it is on that platform
+static int hash_answer(long code, const Buf *b, int platform_id)
+{
+    cJSON *j = code >= 200 && code < 300 ? cJSON_Parse(b->data ? b->data : "") : NULL;
     int id = j && jint(j, "platform_id") == platform_id ? jint(j, "id") : 0;
     if (j)
         cJSON_Delete(j);
     return id;
 }
 
-static int lookup_hash(const LocalRom *r)
+int saves_findByHash(int platform_id, const char *path)
 {
-    char p[PATH_MAX + 260];
-    snprintf(p, sizeof(p), "%s/%s/%s", g_cfg.roms_root, r->folder, r->entry);
-    return saves_findByHash(r->pid, p);
+    char q[128];
+    if (!hash_path(path, q, sizeof(q)))
+        return 0;
+    Buf b;
+    char err[256] = "";
+    long code = net_get(q, &b, err, sizeof(err));
+    int id = hash_answer(code, &b, platform_id);
+    buf_free(&b);
+    return id;
 }
 
-// The game in RomM: searched by the words of its name, then matched by
-// file name, else by the file's MD5
-static int lookup_id(LocalRom *r)
+// The search for the game in RomM: the words of its name
+static void search_path(const LocalRom *r, char *path, size_t size)
 {
-    r->asked = true;
     char words[200] = "";
     size_t n = 0;
     int count = 0;
@@ -393,14 +399,14 @@ static int lookup_id(LocalRom *r)
     if (!words[0])
         snprintf(words, sizeof(words), "%s", r->stem);
     char *term = net_escape(words);
-    char path[600];
-    snprintf(path, sizeof(path), "/api/roms?platform_ids=%d&search_term=%s&limit=50", r->pid, term);
+    snprintf(path, size, "/api/roms?platform_ids=%d&search_term=%s&limit=50", r->pid, term);
     free(term);
-    Buf b;
-    char err[256] = "";
-    long code = net_get(path, &b, err, sizeof(err));
-    cJSON *j = code >= 200 && code < 300 ? cJSON_Parse(b.data ? b.data : "") : NULL;
-    buf_free(&b);
+}
+
+// The game among the search's results: the same file name
+static int search_answer(const LocalRom *r, long code, const Buf *b)
+{
+    cJSON *j = code >= 200 && code < 300 ? cJSON_Parse(b->data ? b->data : "") : NULL;
     int id = 0;
     const cJSON *it;
     cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(j, "items"))
@@ -414,10 +420,76 @@ static int lookup_id(LocalRom *r)
     }
     if (j)
         cJSON_Delete(j);
-    if (!id)
-        id = lookup_hash(r);
-    fprintf(stderr, "saves: lookup %s/%s: %d\n", r->folder, r->entry, id);
     return id;
+}
+
+// Requests at once: RomM answers several while the Wi-Fi carries the others
+#define PARALLEL 4
+
+typedef struct {
+    const SyncUi *ui;
+    const char *what;
+} Progress;
+
+static bool progress(void *ud, int64_t done, int64_t total)
+{
+    const Progress *p = ud;
+    char text[128];
+    snprintf(text, sizeof(text), "%s %d/%d", p->what, (int)done, (int)total);
+    status(p->ui, text);
+    return true;
+}
+
+// The games in RomM of these local ones: searched by the words of their
+// names and matched by file name, the rest by the MD5 of their file. All
+// searches at once, then all MD5s.
+static int lookup_ids(const int *idx, int n, const SyncUi *ui)
+{
+    int found = 0;
+    if (n <= 0)
+        return 0;
+    NetGet *q = calloc(n, sizeof(NetGet));
+    int *ids = calloc(n, sizeof(int)), *at = calloc(n, sizeof(int));
+    if (!q || !ids || !at)
+        goto out;
+    for (int i = 0; i < n; i++)
+        search_path(&lr[idx[i]], q[i].path, sizeof(q[i].path));
+    Progress pr = {ui, "Looking up games..."};
+    net_getMany(q, n, PARALLEL, progress, &pr);
+    int hn = 0;
+    for (int i = 0; i < n; i++) {
+        ids[i] = search_answer(&lr[idx[i]], q[i].code, &q[i].out);
+        buf_free(&q[i].out);
+    }
+    // the rest by MD5 (the hashing reads the card, the requests go together)
+    status(ui, "Checking game files...");
+    for (int i = 0; i < n; i++) {
+        const LocalRom *r = &lr[idx[i]];
+        char p[PATH_MAX + 260];
+        snprintf(p, sizeof(p), "%s/%s/%s", g_cfg.roms_root, r->folder, r->entry);
+        if (!ids[i] && hash_path(p, q[hn].path, sizeof(q[hn].path)))
+            at[hn++] = i;
+    }
+    pr.what = "Looking up files...";
+    net_getMany(q, hn, PARALLEL, progress, &pr);
+    for (int k = 0; k < hn; k++) {
+        ids[at[k]] = hash_answer(q[k].code, &q[k].out, lr[idx[at[k]]].pid);
+        buf_free(&q[k].out);
+    }
+    for (int i = 0; i < n; i++) {
+        LocalRom *r = &lr[idx[i]];
+        fprintf(stderr, "saves: lookup %s/%s: %d\n", r->folder, r->entry, ids[i]);
+        if (ids[i]) {
+            known_set(ids[i], r->folder, r->entry);
+            set_rom_id(r->folder, r->entry, ids[i]);
+            found++;
+        }
+    }
+out:
+    free(q);
+    free(ids);
+    free(at);
+    return found;
 }
 
 /* ------------------------------------------------------- the saves */
@@ -775,21 +847,37 @@ void saves_sync(const SyncPlatform *plats, int n, const SyncUi *ui, SyncResult *
     buf_free(&b);
     int lookups = 0;
     bool changed = false;
+    NetGet *q = calloc(MAX_LOOKUPS, sizeof(NetGet));
+    int qn = 0;
     const cJSON *sv;
     cJSON_ArrayForEach(sv, server)
     {
         int id = jint(sv, "rom_id");
-        if (!id || known_byId(id) || lookups >= MAX_LOOKUPS)
+        if (!q || !id || known_byId(id) || lookups >= MAX_LOOKUPS)
             continue;
         char p[64];
         snprintf(p, sizeof(p), "/api/roms/%d", id);
+        bool dup = false; // a game with saves of several cores
+        for (int k = 0; k < qn && !dup; k++)
+            dup = !strcmp(q[k].path, p);
+        if (dup)
+            continue;
+        snprintf(q[qn++].path, sizeof(q[0].path), "%s", p);
         lookups++;
-        long c = net_get(p, &b, err, sizeof(err));
-        cJSON *rom = c >= 200 && c < 300 ? cJSON_Parse(b.data ? b.data : "") : NULL;
-        buf_free(&b);
+    }
+    if (server)
+        cJSON_Delete(server);
+    Progress pr = {ui, "Games with saves in RomM..."};
+    net_getMany(q, qn, PARALLEL, progress, &pr);
+    for (int k = 0; k < qn; k++) {
+        long c = q[k].code;
+        cJSON *rom = c >= 200 && c < 300 ? cJSON_Parse(q[k].out.data ? q[k].out.data : "") : NULL;
+        buf_free(&q[k].out);
         if (!rom)
             continue;
-        int pid = jint(rom, "platform_id");
+        int id = jint(rom, "id"), pid = jint(rom, "platform_id");
+        if (!id)
+            id = atoi(q[k].path + strlen("/api/roms/"));
         for (int i = 0; i < n; i++)
             if (plats[i].id == pid && plats[i].folder && plats[i].folder[0]) {
                 char entry[256];
@@ -799,34 +887,37 @@ void saves_sync(const SyncPlatform *plats, int n, const SyncUi *ui, SyncResult *
             }
         cJSON_Delete(rom);
     }
-    if (server)
-        cJSON_Delete(server);
+    free(q);
     for (int i = 0; i < lr_n; i++) {
         const Known *k = known_byEntry(lr[i].folder, lr[i].entry);
         lr[i].id = k ? k->id : 0;
     }
 
     // each save's game
+    // the games of saves no known game has: looked up in RomM, all at once
     status(ui, "Matching saves to games...");
+    int *ask = lr_n ? calloc(lr_n, sizeof(int)) : NULL;
+    int an = 0;
+    for (int i = 0; ask && i < ls_n; i++) {
+        bool known_game = false;
+        for (int k = 0; k < lr_n && !known_game; k++)
+            known_game = lr[k].id && !strcmp(lr[k].stem, ls[i].stem);
+        for (int k = 0; k < lr_n && !known_game && lookups < MAX_LOOKUPS; k++)
+            if (!lr[k].id && !lr[k].asked && !strcmp(lr[k].stem, ls[i].stem)) {
+                lr[k].asked = true;
+                ask[an++] = k;
+                lookups++;
+            }
+    }
+    if (lookup_ids(ask, an, ui))
+        changed = true;
+    free(ask);
     for (int i = 0; i < ls_n; i++) {
         LocalSave *s = &ls[i];
-        for (int pass = 0; pass < 2 && !s->id; pass++)
-            for (int k = 0; k < lr_n && !s->id; k++) {
-                if (strcmp(lr[k].stem, s->stem))
-                    continue;
-                if (pass == 1 && !lr[k].id && !lr[k].asked && lookups < MAX_LOOKUPS) {
-                    lookups++;
-                    int id = lookup_id(&lr[k]);
-                    if (id) {
-                        known_set(id, lr[k].folder, lr[k].entry);
-                        set_rom_id(lr[k].folder, lr[k].entry, id);
-                        changed = true;
-                    }
-                }
-                if (lr[k].id) {
-                    s->id = lr[k].id;
-                    s->rom = k;
-                }
+        for (int k = 0; k < lr_n && !s->id; k++)
+            if (lr[k].id && !strcmp(lr[k].stem, s->stem)) {
+                s->id = lr[k].id;
+                s->rom = k;
             }
         if (!s->id)
             r->unmatched++;

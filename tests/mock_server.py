@@ -218,6 +218,8 @@ class H(BaseHTTPRequestHandler):
             if rid == 1 and "/small" in u.path: return self.send(404, b"", "text/plain") # the large one then
             return self.send(200, png(264, 352, rid), "image/png")
         if not self.authed(): return self.send(401, dict(detail="Not authenticated"))
+        if u.path == "/api/roms/by-hash" or (u.path == "/api/roms" and "search_term" in q) or (u.path.startswith("/api/roms/") and u.path.count("/") == 3):
+            sys.stderr.write("mock: LOOKUP %s port=%d\n" % (u.path, self.client_address[1]))
         if u.path == "/api/users/me": return self.send(200, dict(username="senku"))
         if u.path == "/api/platforms": return self.send(200, PLATFORMS)
         if u.path == "/api/saves":

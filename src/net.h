@@ -37,6 +37,19 @@ long net_putBytes(const char *path, const void *data, size_t len, const char *co
 long net_download(const char *path, const char *dest, size_t max_bytes,
                   net_progress_cb cb, void *ud, char *err, size_t errlen);
 
+// Many GETs to RomM at once: at most `parallel` in flight, over connections
+// kept open between them and for the next call (one TCP and TLS setup per
+// connection, not per request). Main thread only. cb (may be NULL) gets the
+// requests done and their number after each one; false stops: the ones not
+// done then have code 0.
+typedef struct {
+    char path[600]; // in: as for net_get
+    Buf out;        // the answer: buf_free() it
+    long code;      // the HTTP status, 0 on a network error (err says why)
+    char err[256];
+} NetGet;
+void net_getMany(NetGet *reqs, int n, int parallel, net_progress_cb cb, void *ud);
+
 // A connection kept for many requests (one thread at a time): the cover
 // downloads reuse it instead of a new TCP and TLS setup each time.
 typedef struct NetConn NetConn;
