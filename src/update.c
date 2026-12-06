@@ -220,6 +220,8 @@ bool update_install(char *err, size_t errlen)
     char zip[CFG_STR + 32], dir[CFG_STR + 32], p[PATH_MAX], q[PATH_MAX];
     paths(zip, dir, sizeof(zip));
     remove_tree(dir);
+    // BusyBox unzip changes into -d and does not create it (Info-ZIP does)
+    mkdir(dir, 0755);
     const char *argv[] = {"unzip", "-o", "-q", zip, "-d", dir, NULL};
     int rc = run(argv);
     bool ok = false;
