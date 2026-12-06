@@ -56,10 +56,12 @@ check saves "RomM's save downloaded into the console's core folder" "test \"\$(c
 check saves "resume point of that game put aside" "test ! -e '$O/saves/Saves/CurrentProfile/states/Snes9x/Super Metroid (Japan, USA).state.auto' && ls $O/saves/home/save-backup/Snes9x | grep -q 'state.auto'"
 check saves "conflict: RomM's save taken, the Miyoo's kept aside" "test \"\$(cat '$S/gpSP/Minish Adventure (Europe).srm')\" = minish-server && cat $O/saves/home/save-backup/gpSP/Minish* | grep -q minish-local"
 check saves "same save left alone" "! grep -q 'rom=3 ' $O/saves/server.log && test \"\$(cat '$S/gpSP/Advance Wars (USA).srm')\" = aw-same"
-check saves "session completed" "grep -q 'COMPLETE /api/sync/sessions/1/complete {\"operations_completed\": 3, \"operations_failed\": 0}' $O/saves/server.log"
+check saves "session completed" "grep -q 'COMPLETE /api/sync/sessions/1/complete {\"operations_completed\": 4, \"operations_failed\": 0}' $O/saves/server.log"
+check saves "game named otherwise found by its MD5, its save uploaded" "grep -q 'UPLOAD rom=5 emulator=Snes9x .*name=chrono_trigger.srm .*data=chrono-local' $O/saves/server.log"
 check saves "save of a game RomM lacks counted, not sent" "grep -q 'unmatched=1' $O/saves/app.log && ! grep -q 'UPLOAD.*Homebrew' $O/saves/server.log"
-check saves "second sync: nothing left to do" "grep -q 'saves: ok=1 saves=4 up=0 down=0 removed=0 conflicts=0 skipped=0 failed=0' $O/saves/app.log"
-check saves "games learnt for the next time" "grep -q 'Fusion (USA).gba' $O/saves/home/games.cfg"
+check saves "second sync: nothing left to do" "grep -q 'saves: ok=1 saves=5 up=0 down=0 removed=0 conflicts=0 skipped=0 failed=0' $O/saves/app.log"
+check saves "games learnt for the next time" "grep -q '^2	GBA	Fusion (USA).gba' $O/saves/home/games.cfg"
+check saves "ids of another server not used, the list noted for this one" "! grep -q 'rom=3 ' $O/saves/server.log && grep -q '^server	http://127.0.0.1:8080\$' $O/saves/home/games.cfg"
 
 echo "$FAILS failed"
 [ $FAILS -eq 0 ]

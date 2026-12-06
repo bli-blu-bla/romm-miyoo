@@ -38,6 +38,7 @@ ROMS = [
     rom(6, 3, "Final Fantasy VII", "Final Fantasy VII (Europe)", 2*1024*1024, "Three discs.", ["RPG"], 1997, ["Europe"], multi=True),
     rom(7, 4, "Road Rash", "Road Rash (USA).iso", 1024*1024, "Bikes.", ["Racing"], 1994, ["USA"]),
 ]
+ROMS[4]["md5_hash"] = hashlib.md5(b"chrono").hexdigest()  # found by its file, named otherwise on the card
 # Saves in RomM (MOCK_SAVES=1): save id -> dict; what each device last synced
 SAVES = {}
 SYNCED = {}  # (device, save id) -> content hash
@@ -161,6 +162,10 @@ class H(BaseHTTPRequestHandler):
             if "search_term" in q: items = [r for r in items if all(w in (r["name"] + " " + r["fs_name"]).lower() for w in q["search_term"][0].lower().split())]
             off = int(q.get("offset", ["0"])[0]); lim = int(q.get("limit", ["50"])[0])
             return self.send(200, dict(items=items[off:off+lim], total=len(items), limit=lim, offset=off))
+        if u.path == "/api/roms/by-hash":
+            r = next((r for r in ROMS if r.get("md5_hash") == q.get("md5_hash", [""])[0]), None)
+            sys.stderr.write("mock: BY-HASH %s -> %s\n" % (q.get("md5_hash", [""])[0], r and r["id"]))
+            return self.send(200, r) if r else self.send(404, dict(detail="Rom not found"))
         if u.path.startswith("/api/roms/") and u.path.count("/") == 3:
             rid = int(u.path.split("/")[3])
             return self.send(200, next(r for r in ROMS if r["id"] == rid))

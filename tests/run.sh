@@ -29,9 +29,15 @@ case "$SETUP" in
          printf minish-local > "$S/Minish Adventure (Europe).srm"
          printf aw-same > "$S/Advance Wars (USA).srm"
          printf hb > "$S/Homebrew.srm"
+         # named otherwise than in RomM: found by its MD5
+         mkdir -p "$OUT/Saves/CurrentProfile/saves/Snes9x"
+         printf chrono > "$OUT/Roms/SFC/chrono_trigger.sfc"
+         printf chrono-local > "$OUT/Saves/CurrentProfile/saves/Snes9x/chrono_trigger.srm"
          echo state > "$OUT/Saves/CurrentProfile/states/Snes9x/Super Metroid (Japan, USA).state.auto"
          printf 'cd /mnt/SDCARD/RetroArch\n./retroarch -v -L .retroarch/cores/snes9x_libretro.so "$1"\n' > "$OUT/Emu/SFC/launch.sh"
          printf 'display_name = "SNES"\ncorename = "Snes9x"\n' > "$OUT/RetroArch/.retroarch/cores/snes9x_libretro.info"
+         # left from another server: its ids are other games here
+         printf 'server\thttp://old.example\n3\tGBA\tFusion (USA).gba\n' > "$OUT/home/games.cfg"
          printf 'url=%s\ntoken=tok-123\ndevice_id=dev-42\nroms_root=%s\n' $U "$OUT/Roms" ;;
   pre)   touch "$OUT/Roms/SFC/Super Metroid (Japan, USA).sfc"
          printf 'url=%s\nroms_root=%s\n' $U "$OUT/Roms" ;;

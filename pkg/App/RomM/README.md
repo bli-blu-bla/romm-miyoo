@@ -50,7 +50,12 @@ nothing runs in the background.
 - Nothing is deleted: every replaced save and resume point is moved to
   `App/RomM/save-backup/<core>/` with the date.
 - A save is matched to its game by name (the save is named after the game
-  file, as in RomM). Saves of games RomM does not have are left alone.
+  file, as in RomM). A game named otherwise on the card is found by its
+  contents (MD5 of the file, for files up to 64 MB, if RomM has computed
+  its hashes). Games in a folder (multi-disc) are only found by name.
+  Saves of games RomM does not have are left alone.
+- Which file is which game in RomM is kept in `App/RomM/games.cfg`, for one
+  server: after changing the server address it is learnt again.
 - Save states are not synced, only the in-game saves.
 
 Pairing must allow writing saves: a device paired with an older version of

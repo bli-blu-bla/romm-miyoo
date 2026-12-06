@@ -27,6 +27,7 @@
 #define SLOT "autosave"
 #define MAX_SCOPE 500     // rom_ids RomM takes in one negotiation
 #define MAX_LOOKUPS 200   // games asked about in one sync
+#define MAX_HASH (64LL * 1024 * 1024) // largest game file matched by its MD5
 
 /* ------------------------------------------------------------ helpers */
 
@@ -144,6 +145,9 @@ typedef struct {
 
 static Known *known = NULL;
 static int known_n = 0, known_cap = 0;
+// The server the ids are from: each RomM numbers its games itself, so
+// the list is dropped when the app talks to another server
+static char known_url[CFG_STR];
 static bool known_loaded = false;
 
 static void known_file(char *out, size_t size)
@@ -153,19 +157,32 @@ static void known_file(char *out, size_t size)
 
 static void known_load(void)
 {
-    if (known_loaded)
+    if (known_loaded && !strcmp(known_url, g_cfg.url))
         return;
     known_loaded = true;
-    char p[PATH_MAX], line[512];
+    known_n = 0;
+    snprintf(known_url, sizeof(known_url), "%s", g_cfg.url);
+    char p[PATH_MAX], line[CFG_STR + 64];
     known_file(p, sizeof(p));
     FILE *fp = fopen(p, "r");
     if (!fp)
         return;
+    // ids of another server (or of an unknown one: written before the
+    // server was noted) would put the saves under the wrong games
+    bool same = false;
     while (fgets(line, sizeof(line), fp)) {
         line[strcspn(line, "\r\n")] = '\0';
+        if (!strncmp(line, "server\t", 7)) {
+            same = !strcmp(line + 7, g_cfg.url);
+            continue;
+        }
         char *a = strchr(line, '\t'), *b = a ? strchr(a + 1, '\t') : NULL;
         if (line[0] == '#' || !a || !b)
             continue;
+        if (!same) {
+            fprintf(stderr, "saves: games.cfg is for another server, learnt again\n");
+            break;
+        }
         *a = *b = '\0';
         if (known_n == known_cap) {
             known_cap = known_cap ? known_cap * 2 : 64;
@@ -188,6 +205,7 @@ static void known_write(void)
     if (!fp)
         return;
     fprintf(fp, "# RomM rom id <TAB> Roms folder <TAB> file or folder in it\n");
+    fprintf(fp, "server\t%s\n", known_url);
     for (int i = 0; i < known_n; i++)
         fprintf(fp, "%d\t%s\t%s\n", known[i].id, known[i].folder, known[i].entry);
     fflush(fp);
@@ -316,8 +334,31 @@ static void set_rom_id(const char *folder, const char *entry, int id)
             lr[i].id = id;
 }
 
+// The game in RomM by the MD5 of its file: for games not downloaded by the
+// app, named otherwise than in RomM. One file only, up to MAX_HASH (it is
+// read whole on every sync until found).
+static int lookup_hash(const LocalRom *r)
+{
+    char p[PATH_MAX + 260], md5[33];
+    snprintf(p, sizeof(p), "%s/%s/%s", g_cfg.roms_root, r->folder, r->entry);
+    struct stat st;
+    if (stat(p, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > MAX_HASH || !md5_file(p, md5))
+        return 0;
+    char path[128];
+    snprintf(path, sizeof(path), "/api/roms/by-hash?md5_hash=%s", md5);
+    Buf b;
+    char err[256] = "";
+    long code = net_get(path, &b, err, sizeof(err));
+    cJSON *j = code >= 200 && code < 300 ? cJSON_Parse(b.data ? b.data : "") : NULL;
+    buf_free(&b);
+    int id = j && jint(j, "platform_id") == r->pid ? jint(j, "id") : 0;
+    if (j)
+        cJSON_Delete(j);
+    return id;
+}
+
 // The game in RomM: searched by the words of its name, then matched by
-// file name exactly
+// file name, else by the file's MD5
 static int lookup_id(LocalRom *r)
 {
     r->asked = true;
@@ -353,13 +394,15 @@ static int lookup_id(LocalRom *r)
     {
         char fs[256];
         safe_name(jstr(it, "fs_name"), fs, sizeof(fs));
-        if (!strcmp(fs, r->entry) || !strcmp(jstr(it, "fs_name_no_ext"), r->stem)) {
+        if (!strcasecmp(fs, r->entry) || !strcasecmp(jstr(it, "fs_name_no_ext"), r->stem)) {
             id = jint(it, "id");
             break;
         }
     }
     if (j)
         cJSON_Delete(j);
+    if (!id)
+        id = lookup_hash(r);
     fprintf(stderr, "saves: lookup %s/%s: %d\n", r->folder, r->entry, id);
     return id;
 }
