@@ -1,6 +1,8 @@
 // Covers: one worker thread downloads the cover of the ROM asked for last
-// to the app's cache folder, decodes and scales it. The main thread only
-// draws what is ready; scrolling never waits for the network.
+// to the app's cache folder, decodes and scales it, then those of the games
+// around it. The main thread only draws what is ready; scrolling never
+// waits for the network. The worker keeps one connection open: no TCP and
+// TLS setup for each cover.
 #include <dirent.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -15,6 +17,8 @@
 #include "romm.h"
 
 #define SLOTS 32
+#define NURL 3     // small cover, large cover, the metadata provider's
+#define PREFETCH 6 // games around the selected one
 
 typedef struct {
     int id;
@@ -23,14 +27,22 @@ typedef struct {
     unsigned used;
 } Slot;
 
+typedef struct {
+    int id; // 0: none
+    char url[NURL][600];
+} Job;
+
 static pthread_t th;
 static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
 static bool running = false, quitting = false;
 static Slot slots[SLOTS];
 static unsigned clock_used = 0;
-static int want_id = 0;
-static char want_url[600], want_alt[600];
+static Job want;                // asked for now: before the queue
+static Job queue[PREFETCH];     // fetched ahead
+static int queue_n = 0;
+static int busy_id = 0;         // in the worker's hands
+static NetConn *conn = NULL;    // the worker's, kept open between covers
 
 static void cache_dir(char *out, size_t size)
 {
@@ -90,78 +102,28 @@ static SDL_Surface *load_scaled(const char *file)
     return s;
 }
 
-static bool fetch(const char *url, const char *file)
+// A cover fetched ahead gives way as soon as one is asked for
+static bool ahead_cb(void *ud, int64_t now, int64_t total)
+{
+    (void)ud;
+    (void)now;
+    (void)total;
+    return __atomic_load_n(&want.id, __ATOMIC_RELAXED) == 0;
+}
+
+// 1 fetched, 0 failed, -1 given way
+static int fetch(NetConn *c, const char *url, const char *file, bool ahead)
 {
     if (!url[0])
-        return false;
-    char err[128];
-    long code = net_download(url, file, 8 * 1024 * 1024, NULL, NULL, err, sizeof(err));
-    if (code < 200 || code >= 300) {
-        fprintf(stderr, "cover %s: %s\n", url, err);
-        return false;
-    }
-    return true;
-}
-
-static void *worker(void *arg)
-{
-    (void)arg;
-    for (;;) {
-        pthread_mutex_lock(&mx);
-        while (!quitting && want_id == 0)
-            pthread_cond_wait(&cv, &mx);
-        if (quitting) {
-            pthread_mutex_unlock(&mx);
-            break;
-        }
-        int id = want_id;
-        char url[600], alt[600];
-        snprintf(url, sizeof(url), "%s", want_url);
-        snprintf(alt, sizeof(alt), "%s", want_alt);
-        want_id = 0;
-        pthread_mutex_unlock(&mx);
-
-        char file[CFG_STR + 64];
-        cache_path(id, file, sizeof(file));
-        SDL_Surface *s = NULL;
-        struct stat st;
-        if (stat(file, &st) == 0 && st.st_size > 0)
-            s = load_scaled(file);
-        if (!s && fetch(url, file))
-            s = load_scaled(file); // NULL: a format stb cannot read (WebP)
-        if (!s && fetch(alt, file))
-            s = load_scaled(file);
-        if (!s)
-            unlink(file);
-        store(id, s, s == NULL);
-    }
-    return NULL;
-}
-
-void cover_start(void)
-{
-    char dir[CFG_STR + 16];
-    cache_dir(dir, sizeof(dir));
-    mkdir(dir, 0755);
-    quitting = false;
-    running = pthread_create(&th, NULL, worker, NULL) == 0;
-}
-
-void cover_stop(void)
-{
-    if (running) {
-        pthread_mutex_lock(&mx);
-        quitting = true;
-        pthread_cond_signal(&cv);
-        pthread_mutex_unlock(&mx);
-        pthread_join(th, NULL);
-        running = false;
-    }
-    for (int i = 0; i < SLOTS; i++) {
-        if (slots[i].surf)
-            SDL_FreeSurface(slots[i].surf);
-        memset(&slots[i], 0, sizeof(slots[i]));
-    }
+        return 0;
+    char err[128] = "";
+    long code = net_downloadOn(c, url, file, 8 * 1024 * 1024, ahead ? ahead_cb : NULL, NULL, err, sizeof(err));
+    if (code >= 200 && code < 300)
+        return 1;
+    if (ahead && !strcmp(err, "Cancelled"))
+        return -1;
+    fprintf(stderr, "cover %s: %s\n", url, err);
+    return 0;
 }
 
 // path_cover_* is relative to RomM's resources folder
@@ -177,19 +139,110 @@ static void server_url(const char *path, char *out, size_t size)
         snprintf(out, size, "/assets/romm/resources/%s", path[0] == '/' ? path + 1 : path);
 }
 
+// The places to try, in order; false when there are none
+static bool job_of(const Rom *rom, Job *j)
+{
+    memset(j, 0, sizeof(*j));
+    j->id = rom->id;
+    server_url(rom->cover, j->url[0], sizeof(j->url[0]));
+    server_url(rom->cover_big, j->url[1], sizeof(j->url[1]));
+    // IGDB's links can start with "//"
+    snprintf(j->url[2], sizeof(j->url[2]), "%s%s", !strncmp(rom->url_cover, "//", 2) ? "https:" : "", rom->url_cover);
+    return j->url[0][0] || j->url[1][0] || j->url[2][0];
+}
+
+static void *worker(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        pthread_mutex_lock(&mx);
+        while (!quitting && want.id == 0 && queue_n == 0)
+            pthread_cond_wait(&cv, &mx);
+        if (quitting) {
+            pthread_mutex_unlock(&mx);
+            break;
+        }
+        Job job;
+        bool ahead = want.id == 0;
+        if (!ahead) {
+            job = want;
+            want.id = 0;
+        }
+        else {
+            job = queue[0];
+            memmove(queue, queue + 1, --queue_n * sizeof(Job));
+            if (find(job.id)) { // there already
+                pthread_mutex_unlock(&mx);
+                continue;
+            }
+        }
+        busy_id = job.id;
+        pthread_mutex_unlock(&mx);
+
+        char file[CFG_STR + 64];
+        cache_path(job.id, file, sizeof(file));
+        SDL_Surface *s = NULL;
+        bool gave_way = false;
+        struct stat st;
+        if (stat(file, &st) == 0 && st.st_size > 0)
+            s = load_scaled(file);
+        for (int i = 0; !s && !gave_way && i < NURL; i++) {
+            int r = fetch(conn, job.url[i], file, ahead);
+            if (r > 0)
+                s = load_scaled(file); // NULL: a format stb cannot read (WebP)
+            gave_way = r < 0;
+        }
+        if (!s)
+            unlink(file);
+        if (!gave_way) // given way: fetched again when wanted
+            store(job.id, s, s == NULL);
+        pthread_mutex_lock(&mx);
+        busy_id = 0;
+        pthread_mutex_unlock(&mx);
+    }
+    return NULL;
+}
+
+void cover_start(void)
+{
+    char dir[CFG_STR + 16];
+    cache_dir(dir, sizeof(dir));
+    mkdir(dir, 0755);
+    quitting = false;
+    conn = net_connNew();
+    running = pthread_create(&th, NULL, worker, NULL) == 0;
+}
+
+void cover_stop(void)
+{
+    if (running) {
+        pthread_mutex_lock(&mx);
+        quitting = true;
+        pthread_cond_signal(&cv);
+        pthread_mutex_unlock(&mx);
+        pthread_join(th, NULL);
+        running = false;
+    }
+    net_connFree(conn);
+    conn = NULL;
+    for (int i = 0; i < SLOTS; i++) {
+        if (slots[i].surf)
+            SDL_FreeSurface(slots[i].surf);
+        memset(&slots[i], 0, sizeof(slots[i]));
+    }
+}
+
 bool cover_fetchNow(const Rom *rom)
 {
-    char file[CFG_STR + 64], url[600];
+    char file[CFG_STR + 64];
     if (cover_file(rom->id, file, sizeof(file)))
         return true;
-    server_url(rom->cover, url, sizeof(url));
-    if (fetch(url, file))
-        return true;
-    if (!strncmp(rom->url_cover, "//", 2))
-        snprintf(url, sizeof(url), "https:%s", rom->url_cover);
-    else
-        snprintf(url, sizeof(url), "%s", rom->url_cover);
-    return fetch(url, file);
+    Job j;
+    job_of(rom, &j);
+    for (int i = 0; i < NURL; i++)
+        if (fetch(NULL, j.url[i], file, false) > 0)
+            return true;
+    return false;
 }
 
 void cover_request(const Rom *rom)
@@ -198,27 +251,36 @@ void cover_request(const Rom *rom)
         return;
     pthread_mutex_lock(&mx);
     Slot *s = find(rom->id);
-    if (s) {
-        s->used = ++clock_used;
+    if (s || rom->id == busy_id || rom->id == want.id) { // there, or on its way
+        if (s)
+            s->used = ++clock_used;
         pthread_mutex_unlock(&mx);
         return;
     }
-    want_id = rom->id;
-    server_url(rom->cover, want_url, sizeof(want_url));
-    snprintf(want_alt, sizeof(want_alt), "%s", rom->url_cover);
-    // IGDB's links can start with "//"
-    if (!strncmp(want_alt, "//", 2)) {
-        char tmp[600];
-        snprintf(tmp, sizeof(tmp), "https:%s", want_alt);
-        snprintf(want_alt, sizeof(want_alt), "%s", tmp);
-    }
-    if (!want_url[0] && !want_alt[0]) {
-        want_id = 0;
+    Job j;
+    if (!job_of(rom, &j)) {
         pthread_mutex_unlock(&mx);
         store(rom->id, NULL, true);
         return;
     }
+    want = j;
     pthread_cond_signal(&cv);
+    pthread_mutex_unlock(&mx);
+}
+
+void cover_prefetch(const Rom *const *roms, int n)
+{
+    if (!running)
+        return;
+    pthread_mutex_lock(&mx);
+    queue_n = 0;
+    for (int i = 0; i < n && queue_n < PREFETCH; i++) {
+        const Rom *r = roms[i];
+        if (r && !find(r->id) && r->id != busy_id && r->id != want.id && job_of(r, &queue[queue_n]))
+            queue_n++;
+    }
+    if (queue_n)
+        pthread_cond_signal(&cv);
     pthread_mutex_unlock(&mx);
 }
 

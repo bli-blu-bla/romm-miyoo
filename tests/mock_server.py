@@ -101,6 +101,7 @@ def png(w, h, seed):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b"")
 
 class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1" # connections kept open, as RomM's
     def log_message(self, f, *a): sys.stderr.write("mock: " + (f % a) + "\n")
     def send(self, code, body, ctype="application/json"):
         if isinstance(body, (dict, list)): body = json.dumps(body).encode()
@@ -199,7 +200,9 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, (h + "  RomM.zip\n").encode(), "text/plain")
         if u.path.startswith("/assets/romm/resources/roms/"):
             rid = int(u.path.split("/")[5])
+            sys.stderr.write("mock: COVER %s port=%d\n" % (u.path, self.client_address[1]))
             if rid == 3: return self.send(404, b"", "text/plain")
+            if rid == 1 and "/small" in u.path: return self.send(404, b"", "text/plain") # the large one then
             return self.send(200, png(264, 352, rid), "image/png")
         if not self.authed(): return self.send(401, dict(detail="Not authenticated"))
         if u.path == "/api/users/me": return self.send(200, dict(username="senku"))

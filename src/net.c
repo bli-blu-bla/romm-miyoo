@@ -72,10 +72,14 @@ static void encode_url(char *url, size_t size)
     snprintf(url, size, "%s", out);
 }
 
-static CURL *easy(const char *path, struct curl_slist **headers, char *url, size_t urlsize)
+// reuse: a handle kept between requests (its connections stay open, the
+// TLS session and the CA bundle are not set up again), NULL: a new one
+static CURL *easy_on(CURL *reuse, const char *path, struct curl_slist **headers, char *url, size_t urlsize)
 {
-    CURL *c = curl_easy_init();
-    if (!c)
+    CURL *c = reuse;
+    if (c)
+        curl_easy_reset(c);
+    else if (!(c = curl_easy_init()))
         return NULL;
     bool own = !is_full_url(path);
     if (own)
@@ -117,7 +121,12 @@ static CURL *easy(const char *path, struct curl_slist **headers, char *url, size
     return c;
 }
 
-static long finish(CURL *c, CURLcode rc, struct curl_slist *h, char *err, size_t errlen)
+static CURL *easy(const char *path, struct curl_slist **headers, char *url, size_t urlsize)
+{
+    return easy_on(NULL, path, headers, url, urlsize);
+}
+
+static long finish_on(CURL *c, bool keep, CURLcode rc, struct curl_slist *h, char *err, size_t errlen)
 {
     long code = 0;
     curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
@@ -130,8 +139,36 @@ static long finish(CURL *c, CURLcode rc, struct curl_slist *h, char *err, size_t
             snprintf(err, errlen, "Server error (HTTP %ld)", code);
     }
     curl_slist_free_all(h);
-    curl_easy_cleanup(c);
+    if (!keep)
+        curl_easy_cleanup(c);
     return code;
+}
+
+static long finish(CURL *c, CURLcode rc, struct curl_slist *h, char *err, size_t errlen)
+{
+    return finish_on(c, false, rc, h, err, errlen);
+}
+
+struct NetConn {
+    CURL *c;
+};
+
+NetConn *net_connNew(void)
+{
+    NetConn *n = calloc(1, sizeof(*n));
+    if (n && !(n->c = curl_easy_init())) {
+        free(n);
+        n = NULL;
+    }
+    return n;
+}
+
+void net_connFree(NetConn *n)
+{
+    if (n) {
+        curl_easy_cleanup(n->c);
+        free(n);
+    }
 }
 
 long net_get(const char *path, Buf *out, char *err, size_t errlen)
@@ -253,6 +290,7 @@ long net_putBytes(const char *path, const void *data, size_t len, const char *co
 
 typedef struct {
     FILE *fp;
+    CURL *c;
     size_t written, max;
     net_progress_cb cb;
     void *ud;
@@ -262,6 +300,10 @@ static size_t to_file(char *ptr, size_t sz, size_t n, void *ud)
 {
     Dl *d = ud;
     size_t add = sz * n;
+    long code = 0;
+    curl_easy_getinfo(d->c, CURLINFO_RESPONSE_CODE, &code);
+    if (code >= 400) // an error page: read and dropped, the connection stays usable
+        return add;
     if (d->max && d->written + add > d->max)
         return 0;
     size_t w = fwrite(ptr, 1, add, d->fp);
@@ -282,6 +324,12 @@ static int xfer(void *ud, curl_off_t total, curl_off_t now, curl_off_t ut, curl_
 long net_download(const char *path, const char *dest, size_t max_bytes,
                   net_progress_cb cb, void *ud, char *err, size_t errlen)
 {
+    return net_downloadOn(NULL, path, dest, max_bytes, cb, ud, err, errlen);
+}
+
+long net_downloadOn(NetConn *conn, const char *path, const char *dest, size_t max_bytes,
+                    net_progress_cb cb, void *ud, char *err, size_t errlen)
+{
     char part[2048];
     snprintf(part, sizeof(part), "%s.part", dest);
     Dl d = {.fp = fopen(part, "wb"), .max = max_bytes, .cb = cb, .ud = ud};
@@ -292,14 +340,14 @@ long net_download(const char *path, const char *dest, size_t max_bytes,
     }
     struct curl_slist *h = NULL;
     char url[2048];
-    CURL *c = easy(path, &h, url, sizeof(url));
+    CURL *c = easy_on(conn ? conn->c : NULL, path, &h, url, sizeof(url));
     if (!c) {
         fclose(d.fp);
         unlink(part);
         return 0;
     }
+    d.c = c;
     curl_easy_setopt(c, CURLOPT_HTTPHEADER, h);
-    curl_easy_setopt(c, CURLOPT_FAILONERROR, 1L);
     curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, to_file);
     curl_easy_setopt(c, CURLOPT_WRITEDATA, &d);
     curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
@@ -317,7 +365,7 @@ long net_download(const char *path, const char *dest, size_t max_bytes,
         snprintf(err, errlen, "Cancelled");
         rc = CURLE_ABORTED_BY_CALLBACK;
     }
-    long code = finish(c, rc, h, rc == CURLE_ABORTED_BY_CALLBACK ? NULL : err, errlen);
+    long code = finish_on(c, conn != NULL, rc, h, rc == CURLE_ABORTED_BY_CALLBACK ? NULL : err, errlen);
     if (rc == CURLE_WRITE_ERROR && err)
         snprintf(err, errlen, "Write failed (SD card full?)");
     if (rc != CURLE_OK || code < 200 || code >= 300 || !flushed || !closed) {

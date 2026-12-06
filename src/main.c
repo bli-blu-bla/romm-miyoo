@@ -628,10 +628,11 @@ static void parse_rom(const cJSON *r, Rom *rom)
     rom->size = (int64_t)jnum(r, "fs_size_bytes");
     rom->multi = jbool(r, "has_multiple_files");
     rom->file_count = cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(r, "files"));
-    const char *cover = jstr(r, "path_cover_large");
-    if (!cover[0])
-        cover = jstr(r, "path_cover_small");
-    snprintf(rom->cover, sizeof(rom->cover), "%s", cover);
+    // the small cover is enough for the screen (and Onion's box art), and
+    // quicker to fetch and to decode; the large one if it fails
+    const char *small = jstr(r, "path_cover_small"), *large = jstr(r, "path_cover_large");
+    snprintf(rom->cover, sizeof(rom->cover), "%s", small[0] ? small : large);
+    snprintf(rom->cover_big, sizeof(rom->cover_big), "%s", small[0] && strcmp(small, large) ? large : "");
     snprintf(rom->url_cover, sizeof(rom->url_cover), "%s", jstr(r, "url_cover"));
     jjoin(cJSON_GetObjectItemCaseSensitive(r, "regions"), rom->regions, sizeof(rom->regions), 4);
     const cJSON *meta = cJSON_GetObjectItemCaseSensitive(r, "metadatum");
@@ -1610,6 +1611,20 @@ static void draw_meta(const char *label, const char *value, int x, int *y, int w
     gfx_text(g_font.small, label, x, *y, C_FAINT, 0, ALIGN_LEFT);
     gfx_text(g_font.body, value, x + 82, *y - 3, C_TEXT, w - 82, ALIGN_LEFT);
     *y += 26;
+}
+
+// The covers of the games around the selected one, fetched ahead
+static void prefetch_around(void)
+{
+    static const int order[] = {1, 2, -1, 3, 4, -2}; // down first: the usual way
+    const Rom *near[sizeof(order) / sizeof(order[0])];
+    int n = 0;
+    for (size_t i = 0; i < sizeof(order) / sizeof(order[0]); i++) {
+        int k = rom_sel + order[i];
+        if (k >= 0 && k < rom_n)
+            near[n++] = &roms[k];
+    }
+    cover_prefetch(near, n);
 }
 
 static void draw_cover_box(const Rom *rom, int x, int y, int w, int h)
@@ -2635,12 +2650,15 @@ int main(void)
         if (scr == SCR_PLATFORMS)
             draw_platforms();
         else if (scr == SCR_ROMS) {
-            if (rom_n > 0)
+            if (rom_n > 0) {
                 cover_request(&roms[rom_sel]);
+                prefetch_around();
+            }
             draw_roms();
         }
         else if (scr == SCR_DETAIL) {
             cover_request(&roms[rom_sel]);
+            prefetch_around();
             detail_max = draw_detail();
         }
         else if (scr == SCR_LOCAL)

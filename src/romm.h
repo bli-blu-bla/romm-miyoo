@@ -41,7 +41,8 @@ typedef struct {
     int64_t size;
     bool multi;
     int file_count;
-    char cover[512];     // path_cover_large or _small (on the server)
+    char cover[512];     // path_cover_small, or _large without one (on the server)
+    char cover_big[512]; // path_cover_large: when the small one cannot be had
     char url_cover[512]; // the metadata provider's own picture
     char regions[96];
     char genres[160];
@@ -57,6 +58,9 @@ typedef struct {
 void cover_start(void);
 void cover_stop(void);
 void cover_request(const Rom *rom);
+// Covers likely wanted next (the games around the selected one), most
+// likely first: fetched while nothing is asked for, replacing the last list
+void cover_prefetch(const Rom *const *roms, int n);
 // Draws the cover of rom_id fitting in the box, centred. False if not
 // (yet) there; *missing set when it cannot be had.
 bool cover_draw(int rom_id, int x, int y, int w, int h, bool *missing);

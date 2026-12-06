@@ -37,6 +37,14 @@ long net_putBytes(const char *path, const void *data, size_t len, const char *co
 long net_download(const char *path, const char *dest, size_t max_bytes,
                   net_progress_cb cb, void *ud, char *err, size_t errlen);
 
+// A connection kept for many requests (one thread at a time): the cover
+// downloads reuse it instead of a new TCP and TLS setup each time.
+typedef struct NetConn NetConn;
+NetConn *net_connNew(void);
+void net_connFree(NetConn *n);
+long net_downloadOn(NetConn *conn, const char *path, const char *dest, size_t max_bytes,
+                    net_progress_cb cb, void *ud, char *err, size_t errlen);
+
 // POST multipart/form-data with one file under `field`, sent as `filename`
 long net_upload(const char *path, const char *field, const char *file, const char *filename,
                 Buf *out, char *err, size_t errlen);

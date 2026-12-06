@@ -96,7 +96,8 @@ docs/       RomM's API description (5.4.1), TODO
 (the RomM endpoints the app uses) and plays button sequences
 (`ROMM_KEYS`, see `scripted_key()` in `src/main.c`). Every step is saved as a
 screenshot in `build/tests/<run>/shots/`, and `tests/run_all.sh` checks the
-results: downloads, multi-file games, search, device pairing, games sent from
+results: downloads, covers (the small one first, fetched ahead over one kept
+connection), multi-file games, search, device pairing, games sent from
 RomM, save sync (upload, download into the right core folder, conflicts,
 off by default), uploading games RomM lacks, the app's update from a mock
 GitHub release (installed, up to date, damaged download), and error handling.

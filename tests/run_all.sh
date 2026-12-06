@@ -18,7 +18,10 @@ RUN=/ws/tests/run.sh
 $RUN browse "DDDADXAM" token
 check browse "game downloaded into Roms/GBA" "test -s '$O/browse/Roms/GBA/Fusion (USA).gba'"
 check browse "box art saved to Imgs" "test -s '$O/browse/Roms/GBA/Imgs/Fusion (USA).png'"
-check browse "covers fetched (path with ?ts= and a space)" "grep -q 'cover/big.png?ts=2026-12-05%2015' $O/browse/server.log"
+check browse "small covers fetched (path with ?ts= and a space)" "grep -q 'cover/small.png?ts=2026-12-05%2015' $O/browse/server.log"
+check browse "large cover when the small one fails" "grep -q 'COVER /assets/romm/resources/roms/1/cover/big.png' $O/browse/server.log"
+check browse "covers of the next games fetched ahead" "grep -q 'COVER /assets/romm/resources/roms/1/' $O/browse/server.log"
+check browse "one connection kept for the covers" "test \$(grep -c '^mock: COVER' $O/browse/server.log) -ge 3 && test \$(grep '^mock: COVER' $O/browse/server.log | sed 's/.*port=//' | sort -u | wc -l) -eq 1"
 
 # A game of several files: zipped by RomM, unpacked into a folder
 $RUN multi "UUAXAM" token
