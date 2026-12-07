@@ -64,6 +64,7 @@ def release(case):
         dict(name="RomM.zip", size=len(update_zip()), browser_download_url=base + "RomM.zip"),
         dict(name="RomM.zip.md5", size=45, browser_download_url=base + "RomM.zip.md5")])
 UPLOADS = {}  # upload id -> platform, name, size, chunks, parts
+SCANNED = {}  # platform id -> games uploaded, counted at the next scan
 
 def negotiate(body):
     dev = body.get("device_id"); ops = []; seen = set()
@@ -149,12 +150,15 @@ class H(BaseHTTPRequestHandler):
             data = b"".join(up["parts"][i] for i in range(up["chunks"]))
             if len(data) != up["size"]: return self.send(400, dict(detail="Assembled file size mismatch"))
             sys.stderr.write("mock: UPLOAD-DONE platform=%d name=%s size=%d md5=%s\n" % (up["platform"], up["name"], len(data), hashlib.md5(data).hexdigest()))
+            SCANNED[up["platform"]] = SCANNED.get(up["platform"], 0) + 1
             return self.send(201, b"", "text/plain")
         if u.path.startswith("/api/roms/upload/") and u.path.endswith("/cancel"):
             sys.stderr.write("mock: UPLOAD-CANCEL %s\n" % u.path)
             return self.send(204, b"", "text/plain")
         if u.path == "/api/tasks/scan":
             sys.stderr.write("mock: SCAN " + json.dumps(body) + "\n")
+            for pl in PLATFORMS:  # the uploaded games counted by the scan
+                if pl["id"] in body.get("platforms", []): pl["rom_count"] += SCANNED.pop(pl["id"], 0)
             return self.send(200, dict(task_name="scan", task_id="t-1", status="queued"))
         if u.path == "/api/sync/negotiate":
             if not self.authed(): return self.send(401, {})

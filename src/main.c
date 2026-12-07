@@ -1136,6 +1136,7 @@ static int lg_n = 0, lg_cap = 0, lg_sel = 0, lg_scroll = 0;
 static Platform lg_plat;  // the platform of the list
 static int lg_uploaded = 0; // not yet scanned by RomM
 static int up_i = 0, up_n = 0; // "Upload all": the game being uploaded (from 1), of how many
+static int plats_stale = 0; // uploaded to and scanned: its count in the platform list is old
 
 static int cmp_local(const void *a, const void *b)
 {
@@ -1461,6 +1462,9 @@ static void scan_uploaded(void)
     buf_free(&b);
     int n = lg_uploaded;
     lg_uploaded = 0;
+    // the kept platforms count none of them: RomM's list asked again when back there
+    cache_drop("platforms_all");
+    plats_stale = lg_plat.id;
     if (code >= 200 && code < 300) {
         snprintf(text, sizeof(text), "%d %s uploaded. RomM is scanning %s: %s up in a moment.", n,
                  n == 1 ? "game" : "games", lg_plat.name, n == 1 ? "it shows" : "they show");
@@ -2790,6 +2794,25 @@ static void settings_loop(bool first_run)
 
 /* ----------------------------------------------------------------- main */
 
+// RomM's platforms again after an upload, the same one selected: its
+// count from RomM's scan. Until RomM counts its games, asked again later.
+static void refresh_platforms(void)
+{
+    Platform cur = {0};
+    if (plat_sel >= PLAT_ROW0 && plat_sel - PLAT_ROW0 < plat_n)
+        cur = plats[plat_sel - PLAT_ROW0];
+    int stale = plats_stale;
+    if (!load_platforms(true))
+        return;
+    plats_stale = stale;
+    for (int i = 0; i < plat_n; i++) {
+        if (plats[i].id == stale && plats[i].count > 0)
+            plats_stale = 0;
+        if (cur.name[0] && (cur.id ? plats[i].id == cur.id : !strcmp(plats[i].folder, cur.folder)))
+            plat_sel = i + PLAT_ROW0;
+    }
+}
+
 // True when a new list was opened
 static bool search(int platform_id, const char *platform_name)
 {
@@ -2870,6 +2893,10 @@ int main(void)
 
         switch (scr) {
         case SCR_PLATFORMS:
+            // uploaded to, counted none: maybe RomM has scanned them by now
+            if (k == BTN_A && plats_stale && plat_sel >= PLAT_ROW0 && plat_sel - PLAT_ROW0 < plat_n &&
+                plats[plat_sel - PLAT_ROW0].id == plats_stale && plats[plat_sel - PLAT_ROW0].count <= 0)
+                refresh_platforms();
             if (k == BTN_B)
                 quit = true;
             else if (k == BTN_START) {
@@ -2973,8 +3000,11 @@ int main(void)
             }
             break;
         case SCR_LOCAL:
-            if (k == BTN_B)
+            if (k == BTN_B) {
                 scr = local_back;
+                if (scr == SCR_PLATFORMS && plats_stale)
+                    refresh_platforms();
+            }
             else if (k == BTN_A)
                 upload_selected();
             else if (k == BTN_X)

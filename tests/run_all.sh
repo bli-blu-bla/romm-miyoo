@@ -112,10 +112,11 @@ check n64 "platform with games only here listed" "grep -q 'platforms: 25 shown (
 check n64 "console icon of Onion's menu found" "grep -q 'icons: 2 consoles' $O/n64/app.log && grep -q 'icon N64 loaded' $O/n64/app.log"
 check n64 "icon of a console not active in Onion (Package Manager)" "grep -q 'icon PS loaded' $O/n64/app.log"
 # A folder with games RomM has no platform of: created in RomM, then uploaded to
-$RUN newplat "DDAAXAAM" newplat
+$RUN newplat "DDAAXAABAM" newplat
 check newplat "folder RomM lacks listed" "grep -q 'platforms: 1 shown (0 none in RomM, 1 not in RomM), 25 without games here hidden' $O/newplat/app.log"
 check newplat "platform created in RomM" "grep -q 'ADD-PLATFORM {\"fs_slug\": \"atari2600\"}' $O/newplat/server.log && grep -q 'create platform atari2600: 200, id 200' $O/newplat/app.log"
 check newplat "its games uploaded to it" "grep -q 'UPLOAD-DONE platform=200 name=Pitfall Homebrew.a26' $O/newplat/server.log"
+check newplat "back: RomM's platforms asked again, A opens its games in RomM" "grep -q 'platforms: 1 shown (0 none in RomM, 0 not in RomM)' $O/newplat/app.log && grep -q 'GET /api/roms?.*platform_ids=200' $O/newplat/server.log"
 
 $RUN pmgr "UUM" n64
 check pmgr "console not active in Onion: noted in the side panel" "grep -q 'console PS only in the Package Manager' $O/pmgr/app.log && ! grep -q 'console N64 only' $O/pmgr/app.log"
